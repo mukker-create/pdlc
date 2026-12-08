@@ -543,26 +543,72 @@ public class MainActivity extends Activity {
         return picker.getVisibility() == View.VISIBLE;
     }
 
+    private final Map<String, String> volumeNames = new HashMap<>();
+
+    /** Interne opslag + alle USB-sticks/externe schijven, via meerdere methodes (TV's verschillen). */
     private List<File> storageRoots() {
-        List<File> roots = new ArrayList<>();
+        Map<String, File> roots = new java.util.LinkedHashMap<>();
         File primary = Environment.getExternalStorageDirectory();
-        if (primary != null && primary.isDirectory()) roots.add(primary);
-        File[] volumes = new File("/storage").listFiles();
-        if (volumes != null) {
+        if (primary != null && primary.isDirectory()) roots.put(primary.getAbsolutePath(), primary);
+
+        // 1. Android 11+: officiële lijst van aangekoppelde schijven
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                android.os.storage.StorageManager sm = getSystemService(android.os.storage.StorageManager.class);
+                for (android.os.storage.StorageVolume v : sm.getStorageVolumes()) {
+                    File d = v.getDirectory();
+                    if (d == null || !d.isDirectory()) continue;
+                    roots.put(d.getAbsolutePath(), d);
+                    if (!v.isPrimary()) {
+                        String desc = v.getDescription(this);
+                        if (desc != null) volumeNames.put(d.getAbsolutePath(), desc);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // 2. Via de app-mappen die Android op elke schijf aanmaakt
+        try {
+            File[] dirs = getExternalFilesDirs(null);
+            if (dirs != null) {
+                for (File d : dirs) {
+                    if (d == null) continue;
+                    String path = d.getAbsolutePath();
+                    int k = path.indexOf("/Android/data/");
+                    if (k > 0) {
+                        File root = new File(path.substring(0, k));
+                        if (root.isDirectory()) roots.put(root.getAbsolutePath(), root);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        // 3. Ouderwets: mappen onder /storage, /mnt/usb en /mnt/media_rw
+        for (String base : new String[]{"/storage", "/mnt/usb", "/mnt/media_rw"}) {
+            File[] volumes = new File(base).listFiles();
+            if (volumes == null) continue;
             Arrays.sort(volumes);
             for (File v : volumes) {
                 String n = v.getName();
                 if (n.equals("emulated") || n.equals("self")) continue;
-                if (v.isDirectory()) roots.add(v);
+                if (v.isDirectory() && v.canRead() && v.list() != null) {
+                    roots.put(v.getAbsolutePath(), v);
+                }
             }
         }
-        return roots;
+        return new ArrayList<>(roots.values());
     }
 
     private String volumeLabel(File f) {
         File primary = Environment.getExternalStorageDirectory();
         if (primary != null && primary.getAbsolutePath().equals(f.getAbsolutePath())) {
             return "INTERNE OPSLAG";
+        }
+        String desc = volumeNames.get(f.getAbsolutePath());
+        if (desc != null && !desc.trim().isEmpty()) {
+            return "USB: " + desc.trim().toUpperCase(Locale.ROOT) + " (" + f.getName() + ")";
         }
         return "USB / SD (" + f.getName() + ")";
     }
