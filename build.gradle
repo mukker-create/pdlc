@@ -1,10 +1,10 @@
 plugins {
-    id 'com.android.application' version '8.7.3'
+    id 'com.android.application' version '8.13.0'
 }
 
 android {
     namespace 'nl.jasper.clipshuffle'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId 'nl.jasper.clipshuffle'
