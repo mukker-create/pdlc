@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+}
+
+android {
+    namespace 'nl.jasper.clipshuffle'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'nl.jasper.clipshuffle'
+        minSdk 21
+        targetSdk 34
+        versionCode 4
+        versionName '4.0'
+        ndk {
+            // Google TV-apparaten zijn ARM; andere architecturen weglaten scheelt veel MB's
+            abiFilters 'armeabi-v7a', 'arm64-v8a'
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
+
+    // Vaste sleutel in de repo, zodat updates over de oude versie heen geïnstalleerd kunnen worden.
+    signingConfigs {
+        debug {
+            storeFile file('keystore/debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // VLC-speler: speelt vrijwel elk video- en audioformaat af
+    implementation 'org.videolan.android:libvlc-all:3.7.6'
+}
