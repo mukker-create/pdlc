@@ -207,6 +207,17 @@ public class MainActivity extends Activity {
     private volatile boolean genresDirty = false;
     private int refreshTicks = 0;
 
+    // Beeldcontrole
+    private int voutCount = 0;
+    private int videoChecks = 0;
+    private boolean hwOff = false;
+    private final Runnable videoCheck = new Runnable() {
+        @Override
+        public void run() {
+            checkVideo();
+        }
+    };
+
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Random random = new Random();
     private int errorsInRow = 0;
@@ -280,6 +291,8 @@ public class MainActivity extends Activity {
         options.add("--no-spu");
         options.add("--no-osd");
         options.add("--no-video-title-show");
+        // Ruimere buffer voor grote bestanden en trage externe schijven
+        options.add("--file-caching=3000");
 
         libVLC = new LibVLC(this, options);
         player = new MediaPlayer(libVLC);
@@ -287,20 +300,63 @@ public class MainActivity extends Activity {
             @Override
             public void onEvent(final MediaPlayer.Event event) {
                 final int type = event.type;
+                final float buffering = type == MediaPlayer.Event.Buffering ? event.getBuffering() : 0f;
+                final int vouts = type == MediaPlayer.Event.Vout ? event.getVoutCount() : -1;
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        handlePlayerEvent(type);
+                        if (type == MediaPlayer.Event.Buffering) {
+                            onBuffering(buffering);
+                        } else if (type == MediaPlayer.Event.Vout) {
+                            voutCount = vouts;
+                        } else {
+                            handlePlayerEvent(type);
+                        }
                     }
                 });
             }
         });
     }
 
+    private void onBuffering(float pct) {
+        if (current() == null || isPickerOpen()) return;
+        if (pct < 100f) {
+            showStatus("LADEN… " + Math.round(pct) + "%");
+        } else {
+            hideStatus();
+        }
+    }
+
+    /** Controleert een paar seconden na de start of er echt beeld is; zo niet: opnieuw zonder hardware-decoder. */
+    private void checkVideo() {
+        if (current() == null || paused || isPickerOpen()) return;
+        if (voutCount > 0) return;
+        videoChecks++;
+        if (!player.isPlaying()) {
+            // nog aan het laden (grote of trage schijf): even geduld, max ~40 sec
+            if (videoChecks < 10) {
+                ui.postDelayed(videoCheck, 4000);
+            } else {
+                showStatus("GEEN SIGNAAL\nVOLGENDE CLIP…");
+                ui.postDelayed(playNext, 1500);
+            }
+            return;
+        }
+        if (!hwOff) {
+            hwOff = true;
+            long t = player.getTime();
+            play(current(), t > 0 ? t : 0);
+        } else {
+            showStatus("GEEN BEELD\nVOLGENDE CLIP…");
+            ui.postDelayed(playNext, 1500);
+        }
+    }
+
     private void handlePlayerEvent(int type) {
         switch (type) {
             case MediaPlayer.Event.Playing:
                 errorsInRow = 0;
+                hideStatus();
                 if (pendingSeek > 0) {
                     player.setTime(pendingSeek);
                     pendingSeek = 0;
@@ -1150,6 +1206,7 @@ public class MainActivity extends Activity {
     private void next() {
         if (library.isEmpty()) return;
         ui.removeCallbacks(playNext);
+        ui.removeCallbacks(videoCheck);
         if (historyPos < history.size() - 1) {
             historyPos++;
         } else {
@@ -1159,6 +1216,7 @@ public class MainActivity extends Activity {
             historyPos = history.size() - 1;
         }
         paused = false;
+        hwOff = false;
         play(current(), 0);
     }
 
@@ -1168,6 +1226,7 @@ public class MainActivity extends Activity {
         if (historyPos > 0) {
             historyPos--;
             paused = false;
+            hwOff = false;
             play(current(), 0);
         } else {
             player.setTime(0);
@@ -1183,6 +1242,11 @@ public class MainActivity extends Activity {
             return;
         }
         Media media = new Media(libVLC, clip.path);
+        if (hwOff) media.setHWDecoderEnabled(false, false);
+        voutCount = 0;
+        videoChecks = 0;
+        ui.removeCallbacks(videoCheck);
+        ui.postDelayed(videoCheck, 6000);
         pendingSeek = startAt;
         player.setMedia(media);
         media.release();
