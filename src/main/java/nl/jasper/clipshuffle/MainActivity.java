@@ -27,8 +27,6 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
 import org.videolan.libvlc.LibVLC;
 import org.videolan.libvlc.Media;
 import org.videolan.libvlc.MediaPlayer;
@@ -39,16 +37,11 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLEncoder;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Set;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -96,13 +89,94 @@ public class MainActivity extends Activity {
             Pattern.CASE_INSENSITIVE);
     private static final Pattern TRACKNO = Pattern.compile("^\\d{1,3}[\\s.\\-_]+");
 
+    // ---------- Talen (0 = Nederlands, 1 = English, 2 = Español) ----------
+
+    private static final String PREF_LANG = "lang";
+    private int lang = 1;
+
+    private static final Map<String, String[]> TEXT = new HashMap<>();
+
+    private static void tx(String key, String nl, String en, String es) {
+        TEXT.put(key, new String[]{nl, en, es});
+    }
+
+    static {
+        tx("access_short", "TOEGANG TOT VIDEO'S NODIG…", "ACCESS TO VIDEOS NEEDED…", "SE NECESITA ACCESO A LOS VÍDEOS…");
+        tx("access", "PDLC HEEFT TOEGANG TOT JE VIDEO'S NODIG\nDRUK OP OK OM HET OPNIEUW TE VRAGEN",
+                "PDLC NEEDS ACCESS TO YOUR VIDEOS\nPRESS OK TO ASK AGAIN",
+                "PDLC NECESITA ACCESO A TUS VÍDEOS\nPULSA OK PARA VOLVER A PREGUNTAR");
+        tx("loading", "LADEN… %d%%", "LOADING… %d%%", "CARGANDO… %d%%");
+        tx("no_signal_next", "GEEN SIGNAAL\nVOLGENDE CLIP…", "NO SIGNAL\nNEXT CLIP…", "SIN SEÑAL\nSIGUIENTE CLIP…");
+        tx("no_picture_next", "GEEN BEELD\nVOLGENDE CLIP…", "NO PICTURE\nNEXT CLIP…", "SIN IMAGEN\nSIGUIENTE CLIP…");
+        tx("cant_play", "GEEN SIGNAAL\n\nDeze video's kunnen niet worden afgespeeld.\nDruk op TERUG voor een andere map.",
+                "NO SIGNAL\n\nThese videos can't be played.\nPress BACK to choose another folder.",
+                "SIN SEÑAL\n\nEstos vídeos no se pueden reproducir.\nPulsa ATRÁS para elegir otra carpeta.");
+        tx("none_found", "GEEN SIGNAAL\n\nGeen video's gevonden in deze map.\nDruk op TERUG voor een ander kanaal.",
+                "NO SIGNAL\n\nNo videos found in this folder.\nPress BACK for another channel.",
+                "SIN SEÑAL\n\nNo se encontraron vídeos en esta carpeta.\nPulsa ATRÁS para otro canal.");
+        tx("subtitle", "PLAY, DANCE, LISTEN, CHILL  ·  KANAAL KIEZEN",
+                "PLAY, DANCE, LISTEN, CHILL  ·  CHOOSE CHANNEL",
+                "PLAY, DANCE, LISTEN, CHILL  ·  ELEGIR CANAL");
+        tx("paused", "Gepauzeerd", "Paused", "En pausa");
+        tx("internal", "INTERNE OPSLAG", "INTERNAL STORAGE", "ALMACENAMIENTO INTERNO");
+        tx("choose_source", "BRON KIEZEN", "CHOOSE SOURCE", "ELEGIR ORIGEN");
+        tx("play_here", "▶ AFSPELEN: DEZE MAP + SUBMAPPEN", "▶ PLAY: THIS FOLDER + SUBFOLDERS", "▶ REPRODUCIR: ESTA CARPETA + SUBCARPETAS");
+        tx("back", "◀ TERUG", "◀ BACK", "◀ ATRÁS");
+        tx("folder_hint", "%d CLIPS IN DEZE MAP   ▲▼ KIEZEN   OK OPENEN   ◀ TERUG",
+                "%d CLIPS IN THIS FOLDER   ▲▼ SELECT   OK OPEN   ◀ BACK",
+                "%d CLIPS EN ESTA CARPETA   ▲▼ ELEGIR   OK ABRIR   ◀ ATRÁS");
+        tx("all", "▶ ALLES: ", "▶ ALL: ", "▶ TODO: ");
+        tx("channel", "♫ KANAAL ", "♫ CHANNEL ", "♫ CANAL ");
+        tx("no_storage", "GEEN OPSLAG GEVONDEN. SLUIT EEN USB-STICK AAN.",
+                "NO STORAGE FOUND. CONNECT A USB DRIVE.",
+                "NO SE ENCONTRÓ ALMACENAMIENTO. CONECTA UN USB.");
+        tx("root_hint", "▲▼ KIEZEN   OK OPENEN   TERUG ", "▲▼ SELECT   OK OPEN   BACK ", "▲▼ ELEGIR   OK ABRIR   ATRÁS ");
+        tx("continue", "VERDER KIJKEN", "CONTINUE WATCHING", "SEGUIR VIENDO");
+        tx("exit", "UIT", "EXIT", "SALIR");
+        tx("tuning", "ZENDER AFSTEMMEN…", "TUNING IN…", "SINTONIZANDO…");
+        tx("tuning_n", "ZENDER AFSTEMMEN…\n%d CLIPS GEVONDEN", "TUNING IN…\n%d CLIPS FOUND", "SINTONIZANDO…\n%d CLIPS ENCONTRADOS");
+        tx("idx_title", "EERSTE KEER: VIDEO'S INDEXEREN", "FIRST TIME: INDEXING VIDEOS", "PRIMERA VEZ: INDEXANDO VÍDEOS");
+        tx("idx_count", "%d CLIPS GEVONDEN", "%d CLIPS FOUND", "%d CLIPS ENCONTRADOS");
+        tx("idx_note", "Dit gebeurt alleen de eerste keer. Daarna start PDLC direct.",
+                "This only happens the first time. After that PDLC starts instantly.",
+                "Esto solo ocurre la primera vez. Después PDLC arranca al instante.");
+        tx("idx_hint", "OK = NU AL BEGINNEN   ·   TERUG = ANNULEREN",
+                "OK = START NOW   ·   BACK = CANCEL",
+                "OK = EMPEZAR YA   ·   ATRÁS = CANCELAR");
+        tx("language", "◆ TAAL: NEDERLANDS   (OK = WISSELEN)", "◆ LANGUAGE: ENGLISH   (OK = CHANGE)", "◆ IDIOMA: ESPAÑOL   (OK = CAMBIAR)");
+    }
+
+    private String t(String key, Object... args) {
+        String[] v = TEXT.get(key);
+        String str = v == null ? key : v[lang];
+        return args.length == 0 ? str : String.format(Locale.ROOT, str, args);
+    }
+
+    private void loadLanguage() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.contains(PREF_LANG)) {
+            lang = prefs.getInt(PREF_LANG, 1);
+        } else {
+            String sys = Locale.getDefault().getLanguage();
+            lang = sys.equals("nl") ? 0 : sys.equals("es") ? 2 : 1;
+        }
+        if (lang < 0 || lang > 2) lang = 1;
+    }
+
+    private void nextLanguage() {
+        lang = (lang + 1) % 3;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(PREF_LANG, lang).apply();
+        pickerSub.setText(t("subtitle"));
+        pickerTitle.setText("> " + prettyPath(pickerDir));
+        refreshPickerRoot();
+    }
+
     // ---------- Model ----------
 
     private static final class Clip {
         final String path;
         final String artist;
         final String song; // kan null zijn
-        final String key;  // artiest, genormaliseerd, voor genre-opzoeking
 
         Clip(String path, String fileName) {
             this.path = path;
@@ -121,9 +195,8 @@ public class MainActivity extends Activity {
                 s = name.substring(sep).replaceFirst("^\\s*[-–—]\\s*", "").trim();
                 if (s.isEmpty()) s = null;
             }
-            this.artist = a.isEmpty() ? "Onbekend" : a;
+            this.artist = a.isEmpty() ? "?" : a;
             this.song = s;
-            this.key = artistKey(this.artist);
         }
 
         private static int indexOfSeparator(String n) {
@@ -146,6 +219,7 @@ public class MainActivity extends Activity {
     private static final int E_VOLUME = 3;
     private static final int E_LAST = 4;
     private static final int E_GENRE = 5;
+    private static final int E_LANG = 6;
 
     private static final class Entry {
         final int type;
@@ -182,6 +256,7 @@ public class MainActivity extends Activity {
     private LinearLayout picker;
     private TextView pickerClock;
     private TextView pickerTitle;
+    private TextView pickerSub;
     private TextView pickerHint;
     private ListView pickerList;
     private ArrayAdapter<Entry> pickerAdapter;
@@ -196,16 +271,8 @@ public class MainActivity extends Activity {
     private String playingFolder;
     private String playingGenre;
 
-    // Genres (MusicBrainz), per artiest opgeslagen op de TV
-    private final Properties genreCache = new Properties();
-    private File genreFile;
     private List<Clip> folderClips = new ArrayList<>(); // alle clips van de laatst gekozen map
     private String folderClipsPath;
-    private volatile boolean fetcherRunning = false;
-    private volatile boolean fetchAgain = false;
-    private volatile int pendingArtists = 0;
-    private volatile boolean genresDirty = false;
-    private int refreshTicks = 0;
 
     // Beeldcontrole
     private int voutCount = 0;
@@ -257,6 +324,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        loadLanguage();
         heavy = Typeface.create("sans-serif-black", Typeface.ITALIC);
         condensed = Typeface.create("sans-serif-condensed", Typeface.BOLD);
         vcr = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
@@ -266,14 +334,12 @@ public class MainActivity extends Activity {
         hideSystemUi();
         ui.post(tick);
 
-        genreFile = new File(getFilesDir(), "genres.properties");
-        loadGenres();
 
         if (hasPermission()) {
             openPicker(null, false);
             preloadLastFolder();
         } else {
-            showStatus("TOEGANG TOT VIDEO'S NODIG…");
+            showStatus(t("access_short"));
             requestVideoPermission();
         }
     }
@@ -325,7 +391,7 @@ public class MainActivity extends Activity {
         public void run() {
             if (current() == null || isPickerOpen() || lastBuffering >= 100f) return;
             loadingShown = true;
-            showStatus("LADEN… " + Math.round(lastBuffering) + "%");
+            showStatus(t("loading", Math.round(lastBuffering)));
         }
     };
 
@@ -335,7 +401,7 @@ public class MainActivity extends Activity {
         if (current() == null || isPickerOpen()) return;
         if (pct < 100f) {
             if (loadingShown) {
-                showStatus("LADEN… " + Math.round(pct) + "%");
+                showStatus(t("loading", Math.round(pct)));
             } else {
                 ui.removeCallbacks(showLoading);
                 ui.postDelayed(showLoading, 2500);
@@ -363,7 +429,7 @@ public class MainActivity extends Activity {
             if (videoChecks < 10) {
                 ui.postDelayed(videoCheck, 4000);
             } else {
-                showStatus("GEEN SIGNAAL\nVOLGENDE CLIP…");
+                showStatus(t("no_signal_next"));
                 ui.postDelayed(playNext, 1500);
             }
             return;
@@ -373,7 +439,7 @@ public class MainActivity extends Activity {
             long t = player.getTime();
             play(current(), t > 0 ? t : 0);
         } else {
-            showStatus("GEEN BEELD\nVOLGENDE CLIP…");
+            showStatus(t("no_picture_next"));
             ui.postDelayed(playNext, 1500);
         }
     }
@@ -397,7 +463,7 @@ public class MainActivity extends Activity {
             case MediaPlayer.Event.EncounteredError:
                 errorsInRow++;
                 if (errorsInRow >= 10) {
-                    showStatus("GEEN SIGNAAL\n\nDeze video's kunnen niet worden afgespeeld.\nDruk op TERUG voor een andere map.");
+                    showStatus(t("cant_play"));
                 } else {
                     ui.removeCallbacks(playNext);
                     ui.postDelayed(playNext, 400);
@@ -448,6 +514,7 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         buildPicker(root);
+        buildIndexScreen(root);
         setContentView(root);
     }
 
@@ -479,7 +546,8 @@ public class MainActivity extends Activity {
         picker.addView(header);
 
         TextView sub = new TextView(this);
-        sub.setText("PLAY, DANCE, LISTEN, CHILL  ·  KANAAL KIEZEN");
+        pickerSub = sub;
+        sub.setText(t("subtitle"));
         sub.setTypeface(vcr);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         sub.setTextColor(C_CYAN);
@@ -560,6 +628,57 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
+    private void buildIndexScreen(FrameLayout root) {
+        indexScreen = new LinearLayout(this);
+        indexScreen.setOrientation(LinearLayout.VERTICAL);
+        indexScreen.setGravity(Gravity.CENTER);
+        indexScreen.setBackgroundColor(C_VCR_BLUE);
+        indexScreen.setPadding(dp(64), dp(32), dp(64), dp(32));
+        indexScreen.setFocusable(true);
+        indexScreen.setVisibility(View.GONE);
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
+        logo.setAdjustViewBounds(true);
+        indexScreen.addView(logo, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(120)));
+
+        idxTitle = vcrText(24, C_CYAN);
+        idxTitle.setPadding(0, dp(20), 0, dp(12));
+        indexScreen.addView(idxTitle);
+
+        idxCount = vcrText(40, Color.WHITE);
+        indexScreen.addView(idxCount);
+
+        idxBar = vcrText(26, C_YELLOW);
+        idxBar.setPadding(0, dp(10), 0, dp(10));
+        indexScreen.addView(idxBar);
+
+        idxFolder = vcrText(18, C_VCR_GREEN);
+        idxFolder.setSingleLine(true);
+        idxFolder.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        indexScreen.addView(idxFolder);
+
+        idxNote = vcrText(16, Color.WHITE);
+        idxNote.setTypeface(Typeface.MONOSPACE);
+        idxNote.setPadding(0, dp(24), 0, dp(6));
+        indexScreen.addView(idxNote);
+
+        idxHint = vcrText(16, C_CYAN);
+        indexScreen.addView(idxHint);
+
+        root.addView(indexScreen, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private TextView vcrText(float sp, int color) {
+        TextView tv = new TextView(this);
+        tv.setTypeface(vcr);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        tv.setTextColor(color);
+        tv.setGravity(Gravity.CENTER);
+        return tv;
+    }
+
     private void hideSystemUi() {
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -591,7 +710,7 @@ public class MainActivity extends Activity {
     private void showCurrentInfo() {
         Clip c = current();
         if (c == null) return;
-        String line2 = (paused ? "Gepauzeerd  ·  " : "")
+        String line2 = (paused ? t("paused") + "  ·  " : "")
                 + (playingGenre != null ? playingGenre + "  ·  " : "")
                 + library.size() + " clips";
         showInfo(c.oneLine() + "\n" + line2, paused);
@@ -604,6 +723,10 @@ public class MainActivity extends Activity {
     }
 
     private void onTick() {
+        if (isIndexScreenOpen()) {
+            updateIndexScreen();
+            return;
+        }
         // klok van de TV op het startscherm, met knipperende dubbele punt zoals een videorecorder
         if (isPickerOpen()) {
             clockBlink = !clockBlink;
@@ -611,12 +734,6 @@ public class MainActivity extends Activity {
             String sep = clockBlink ? ":" : " ";
             pickerClock.setText(String.format(Locale.ROOT, "%02d%s%02d",
                     now.get(java.util.Calendar.HOUR_OF_DAY), sep, now.get(java.util.Calendar.MINUTE)));
-            // genre-kanalen bijwerken terwijl ze op de achtergrond worden opgezocht
-            if (pickerDir == null && (genresDirty || fetcherRunning) && ++refreshTicks >= 6) {
-                refreshTicks = 0;
-                genresDirty = false;
-                refreshPickerRoot();
-            }
         }
     }
 
@@ -687,7 +804,7 @@ public class MainActivity extends Activity {
     private String volumeLabel(File f) {
         File primary = Environment.getExternalStorageDirectory();
         if (primary != null && primary.getAbsolutePath().equals(f.getAbsolutePath())) {
-            return "INTERNE OPSLAG";
+            return t("internal");
         }
         String desc = volumeNames.get(f.getAbsolutePath());
         if (desc != null && !desc.trim().isEmpty()) {
@@ -697,7 +814,7 @@ public class MainActivity extends Activity {
     }
 
     private String prettyPath(File dir) {
-        if (dir == null) return "BRON KIEZEN";
+        if (dir == null) return t("choose_source");
         String path = dir.getAbsolutePath();
         for (File root : storageRoots()) {
             String rp = root.getAbsolutePath();
@@ -721,8 +838,8 @@ public class MainActivity extends Activity {
         if (dir == null) {
             entries.addAll(rootEntries());
         } else {
-            entries.add(new Entry(E_PLAY_HERE, "▶ AFSPELEN: DEZE MAP + SUBMAPPEN", dir));
-            entries.add(new Entry(E_UP, "◀ TERUG", dir));
+            entries.add(new Entry(E_PLAY_HERE, t("play_here"), dir));
+            entries.add(new Entry(E_UP, t("back"), dir));
             File[] files = dir.listFiles();
             if (files != null) {
                 List<File> folders = new ArrayList<>();
@@ -747,7 +864,7 @@ public class MainActivity extends Activity {
         if (dir == null) {
             pickerHint.setText(rootHint(entries.isEmpty()));
         } else {
-            pickerHint.setText(videoCount + " CLIPS IN DEZE MAP   ▲▼ KIEZEN   OK OPENEN   ◀ TERUG");
+            pickerHint.setText(t("folder_hint", videoCount));
         }
 
         pickerSelected = 0;
@@ -769,10 +886,10 @@ public class MainActivity extends Activity {
         String last = prefs.getString(PREF_LAST, null);
         if (last != null && new File(last).isDirectory()) {
             File lastDir = new File(last);
-            entries.add(new Entry(E_LAST, "▶ ALLES: " + prettyPath(lastDir), lastDir));
+            entries.add(new Entry(E_LAST, t("all") + prettyPath(lastDir), lastDir));
             if (last.equals(folderClipsPath)) {
-                for (Map.Entry<String, Integer> g : genreCounts()) {
-                    entries.add(new Entry(E_GENRE, "♫ KANAAL " + g.getKey().toUpperCase(Locale.ROOT)
+                for (Map.Entry<String, Integer> g : channelCounts()) {
+                    entries.add(new Entry(E_GENRE, t("channel") + g.getKey().toUpperCase(Locale.ROOT)
                             + "  (" + g.getValue() + ")", lastDir, g.getKey()));
                 }
             }
@@ -780,15 +897,13 @@ public class MainActivity extends Activity {
         for (File root : storageRoots()) {
             entries.add(new Entry(E_VOLUME, "■ " + volumeLabel(root), root));
         }
+        entries.add(new Entry(E_LANG, t("language"), null));
         return entries;
     }
 
     private String rootHint(boolean empty) {
-        if (empty) return "GEEN OPSLAG GEVONDEN. SLUIT EEN USB-STICK AAN.";
-        String base = "▲▼ KIEZEN   OK OPENEN   TERUG " + (pickerFromPlayback ? "VERDER KIJKEN" : "UIT");
-        if (fetcherRunning && pendingArtists > 0) {
-            base = "GENRES OPZOEKEN… NOG " + pendingArtists + " ARTIESTEN   " + base;
-        }
+        if (empty) return t("no_storage");
+        String base = t("root_hint") + (pickerFromPlayback ? t("continue") : t("exit"));
         return base;
     }
 
@@ -801,6 +916,10 @@ public class MainActivity extends Activity {
         if (sel != null) {
             for (int i = 0; i < entries.size(); i++) {
                 Entry e = entries.get(i);
+                if (e.type == E_LANG && sel.type == E_LANG) {
+                    newSel = i;
+                    break;
+                }
                 if (e.type == sel.type && e.file != null && sel.file != null
                         && e.file.equals(sel.file)
                         && (e.genre == null ? sel.genre == null : e.genre.equals(sel.genre))) {
@@ -850,6 +969,9 @@ public class MainActivity extends Activity {
                 break;
             case E_GENRE:
                 startGenre(e.genre);
+                break;
+            case E_LANG:
+                nextLanguage();
                 break;
             default:
                 break;
@@ -930,7 +1052,7 @@ public class MainActivity extends Activity {
     private void startGenre(String genre) {
         List<Clip> list = new ArrayList<>();
         for (Clip c : folderClips) {
-            if (genre.equals(genreCache.getProperty(c.key))) list.add(c);
+            if (genre.equals(channelOf(c))) list.add(c);
         }
         closePicker();
         player.stop();
@@ -973,7 +1095,7 @@ public class MainActivity extends Activity {
             openPicker(null, false);
             preloadLastFolder();
         } else {
-            showStatus("PDLC HEEFT TOEGANG TOT JE VIDEO'S NODIG\nDRUK OP OK OM HET OPNIEUW TE VRAGEN");
+            showStatus(t("access"));
         }
     }
 
@@ -984,37 +1106,45 @@ public class MainActivity extends Activity {
         final int token = ++scanToken;
         liveStarted = false;
         scanning = false;
+        scanCount = 0;
+        scanFolder = "";
+        final List<Clip> found = Collections.synchronizedList(new ArrayList<Clip>());
+        scanList = found;
         if (play) {
-            // Snelstart 1: lijst van de vorige keer gebruiken en meteen beginnen
             List<Clip> cached = loadClipCache(dir);
             if (!cached.isEmpty()) {
+                // Al eerder geïndexeerd: meteen beginnen, nieuwe clips zoeken op de achtergrond
                 liveStarted = true;
                 onScanned(cached);
             } else {
+                // Eerste keer: laadscherm tonen
                 scanning = true;
-                showStatus("ZENDER AFSTEMMEN…");
+                showIndexScreen();
             }
         }
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final List<Clip> found = new ArrayList<>();
-                walk(dir, found, 0, token, play);
-                saveClipCache(dir, found);
+                walk(dir, found, 0, token);
+                final List<Clip> all;
+                synchronized (found) {
+                    all = new ArrayList<>(found);
+                }
+                if (token == scanToken) saveClipCache(dir, all);
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
                         if (token != scanToken) return;
                         scanning = false;
-                        folderClips = new ArrayList<>(found);
+                        hideIndexScreen();
+                        folderClips = new ArrayList<>(all);
                         folderClipsPath = dir.getAbsolutePath();
-                        startGenreFetcher();
                         if (play) {
                             if (liveStarted) {
-                                if (playingGenre == null) mergeLibrary(found);
-                                if (library.isEmpty()) onScanned(found);
+                                if (playingGenre == null) mergeLibrary(all);
+                                if (library.isEmpty()) onScanned(all);
                             } else {
-                                onScanned(found);
+                                onScanned(all);
                             }
                         } else {
                             refreshPickerRoot();
@@ -1025,45 +1155,87 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private boolean liveStarted = false;
-    private static final int QUICKSTART = 30;
+    /** OK tijdens de eerste indexering: beginnen met wat er al gevonden is. */
+    private void startNow() {
+        if (liveStarted || scanList == null) return;
+        List<Clip> snapshot;
+        synchronized (scanList) {
+            snapshot = new ArrayList<>(scanList);
+        }
+        if (snapshot.isEmpty()) return;
+        liveStarted = true;
+        scanning = false;
+        hideIndexScreen();
+        onScanned(snapshot);
+    }
 
-    private void walk(File dir, final List<Clip> out, int depth, final int token, final boolean play) {
+    private void cancelIndexing() {
+        scanToken++;
+        scanning = false;
+        hideIndexScreen();
+        openPicker(null, false);
+    }
+
+    private boolean isIndexScreenOpen() {
+        return indexScreen != null && indexScreen.getVisibility() == View.VISIBLE;
+    }
+
+    private void showIndexScreen() {
+        hideStatus();
+        idxTitle.setText(t("idx_title"));
+        idxNote.setText(t("idx_note"));
+        idxHint.setText(t("idx_hint"));
+        idxCount.setText(t("idx_count", 0));
+        idxFolder.setText("");
+        indexScreen.setVisibility(View.VISIBLE);
+        indexScreen.requestFocus();
+    }
+
+    private void hideIndexScreen() {
+        if (indexScreen != null) indexScreen.setVisibility(View.GONE);
+    }
+
+    private void updateIndexScreen() {
+        idxCount.setText(t("idx_count", scanCount));
+        idxFolder.setText(scanFolder);
+        // looplicht in videorecorder-stijl
+        StringBuilder sb = new StringBuilder();
+        int n = 20;
+        barPos = (barPos + 1) % n;
+        for (int i = 0; i < n; i++) {
+            int d = (i - barPos + n) % n;
+            sb.append(d < 5 ? '\u2588' : '\u2591');
+        }
+        idxBar.setText(sb.toString());
+    }
+
+    private boolean liveStarted = false;
+
+    // Laadscherm voor de eerste indexering
+    private LinearLayout indexScreen;
+    private TextView idxTitle, idxCount, idxBar, idxFolder, idxNote, idxHint;
+    private volatile int scanCount = 0;
+    private volatile String scanFolder = "";
+    private List<Clip> scanList; // gedeeld met de zoek-thread (gesynchroniseerd)
+    private int barPos = 0;
+
+    private void walk(File dir, final List<Clip> out, int depth, final int token) {
         if (depth > MAX_DEPTH || dir == null || token != scanToken) return;
         File[] files = dir.listFiles();
         if (files == null) return;
-        // willekeurige volgorde, zodat de snelstart-clips uit verschillende mappen komen
+        scanFolder = dir.getName().toUpperCase(Locale.ROOT);
+        // willekeurige volgorde, zodat "nu al beginnen" clips uit verschillende mappen geeft
         List<File> list = new ArrayList<>(Arrays.asList(files));
         Collections.shuffle(list, random);
         for (File f : list) {
+            if (token != scanToken) return;
             String name = f.getName();
             if (name.startsWith(".")) continue;
             if (f.isDirectory()) {
-                walk(f, out, depth + 1, token, play);
+                walk(f, out, depth + 1, token);
             } else if (isVideo(name)) {
                 out.add(new Clip(f.getAbsolutePath(), name));
-                if (play && out.size() == QUICKSTART) {
-                    // Snelstart 2: na de eerste clips al beginnen, de rest komt erbij
-                    final List<Clip> first = new ArrayList<>(out);
-                    ui.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (token != scanToken || liveStarted) return;
-                            liveStarted = true;
-                            scanning = false;
-                            onScanned(first);
-                        }
-                    });
-                }
-                if (out.size() % 250 == 0) {
-                    final int n = out.size();
-                    ui.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (token == scanToken && scanning) showStatus("ZENDER AFSTEMMEN…\n" + n + " CLIPS GEVONDEN");
-                        }
-                    });
-                }
+                scanCount = out.size();
             }
         }
     }
@@ -1085,7 +1257,7 @@ public class MainActivity extends Activity {
         errorsInRow = 0;
 
         if (library.isEmpty()) {
-            showStatus("GEEN SIGNAAL\n\nGeen video's gevonden in deze map.\nDruk op TERUG voor een ander kanaal.");
+            showStatus(t("none_found"));
             return;
         }
         hideStatus();
@@ -1093,210 +1265,35 @@ public class MainActivity extends Activity {
         next();
     }
 
-    // ---------- Genres via MusicBrainz ----------
+    // ---------- Kanalen = submappen ----------
 
-    private static String artistKey(String artist) {
-        String a = artist.toLowerCase(Locale.ROOT);
-        a = a.split("\\s+(feat\\.?|ft\\.?|featuring|vs\\.?|with)\\s+|\\s*,\\s*")[0];
-        return a.trim();
+    /** Eerste submap onder de gekozen map, of null als de clip er direct in staat. */
+    private String channelOf(Clip c) {
+        if (folderClipsPath == null) return null;
+        String base = folderClipsPath + "/";
+        if (!c.path.startsWith(base)) return null;
+        String rest = c.path.substring(base.length());
+        int slash = rest.indexOf('/');
+        return slash > 0 ? rest.substring(0, slash) : null;
     }
 
-    private void loadGenres() {
-        if (!genreFile.exists()) return;
-        InputStream in = null;
-        try {
-            in = new FileInputStream(genreFile);
-            genreCache.load(in);
-        } catch (IOException ignored) {
-        } finally {
-            if (in != null) try { in.close(); } catch (IOException ignored) { }
-        }
-    }
-
-    private void saveGenres() {
-        OutputStream out = null;
-        try {
-            out = new FileOutputStream(genreFile);
-            genreCache.store(out, "PDLC genres per artiest (MusicBrainz)");
-        } catch (IOException ignored) {
-        } finally {
-            if (out != null) try { out.close(); } catch (IOException ignored) { }
-        }
-    }
-
-    /** Genres met aantal clips in de huidige map, grootste eerst; "Overig" achteraan. */
-    private List<Map.Entry<String, Integer>> genreCounts() {
+    /** Submappen met het aantal clips, op alfabet. */
+    private List<Map.Entry<String, Integer>> channelCounts() {
         Map<String, Integer> counts = new HashMap<>();
         for (Clip c : folderClips) {
-            String g = genreCache.getProperty(c.key);
-            if (g == null) continue;
-            Integer n = counts.get(g);
-            counts.put(g, n == null ? 1 : n + 1);
+            String ch = channelOf(c);
+            if (ch == null) continue;
+            Integer n = counts.get(ch);
+            counts.put(ch, n == null ? 1 : n + 1);
         }
         List<Map.Entry<String, Integer>> list = new ArrayList<>(counts.entrySet());
         Collections.sort(list, new Comparator<Map.Entry<String, Integer>>() {
             @Override
             public int compare(Map.Entry<String, Integer> a, Map.Entry<String, Integer> b) {
-                boolean ao = a.getKey().equals(OTHER), bo = b.getKey().equals(OTHER);
-                if (ao != bo) return ao ? 1 : -1;
-                return b.getValue() - a.getValue();
+                return a.getKey().compareToIgnoreCase(b.getKey());
             }
         });
         return list;
-    }
-
-    private void startGenreFetcher() {
-        if (fetcherRunning) {
-            fetchAgain = true;
-            return;
-        }
-        final List<String> todo = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        for (Clip c : folderClips) {
-            if (c.key.isEmpty() || seen.contains(c.key)) continue;
-            seen.add(c.key);
-            if (genreCache.getProperty(c.key) == null) todo.add(c.key);
-        }
-        if (todo.isEmpty()) return;
-        fetcherRunning = true;
-        fetchAgain = false;
-        pendingArtists = todo.size();
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                int fails = 0;
-                int sinceSave = 0;
-                for (String key : todo) {
-                    if (isDestroyed()) break;
-                    try {
-                        String g = lookupGenre(key);
-                        genreCache.setProperty(key, g);
-                        fails = 0;
-                        genresDirty = true;
-                        if (++sinceSave >= 10) {
-                            saveGenres();
-                            sinceSave = 0;
-                        }
-                    } catch (Exception e) {
-                        // geen internet of MusicBrainz is druk: na 3 keer stoppen, volgende keer verder
-                        if (++fails >= 3) break;
-                    }
-                    pendingArtists = Math.max(0, pendingArtists - 1);
-                    try {
-                        Thread.sleep(1100); // MusicBrainz staat max. 1 verzoek per seconde toe
-                    } catch (InterruptedException ie) {
-                        break;
-                    }
-                }
-                saveGenres();
-                ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        fetcherRunning = false;
-                        pendingArtists = 0;
-                        genresDirty = true;
-                        refreshPickerRoot();
-                        if (fetchAgain) startGenreFetcher();
-                    }
-                });
-            }
-        }).start();
-    }
-
-    private static String lookupGenre(String artist) throws Exception {
-        String q = "artist:\"" + artist.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
-        URL url = new URL("https://musicbrainz.org/ws/2/artist/?fmt=json&limit=3&query="
-                + URLEncoder.encode(q, "UTF-8"));
-        HttpURLConnection c = (HttpURLConnection) url.openConnection();
-        c.setRequestProperty("User-Agent", "PDLC/1.0 ( Play, Dance, Listen, Chill - Android TV )");
-        c.setRequestProperty("Accept", "application/json");
-        c.setConnectTimeout(10000);
-        c.setReadTimeout(15000);
-        try {
-            int code = c.getResponseCode();
-            if (code == 503 || code == 429) throw new IOException("MusicBrainz druk");
-            if (code != 200) return OTHER;
-            StringBuilder sb = new StringBuilder();
-            BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
-            String line;
-            while ((line = r.readLine()) != null) sb.append(line);
-            r.close();
-            JSONArray artists = new JSONObject(sb.toString()).optJSONArray("artists");
-            if (artists == null) return OTHER;
-            for (int i = 0; i < artists.length(); i++) {
-                JSONObject a = artists.getJSONObject(i);
-                if (a.optInt("score", 0) < 85) continue;
-                String g = genreFromTags(a.optJSONArray("tags"));
-                if (g != null) return g;
-            }
-            return OTHER;
-        } finally {
-            c.disconnect();
-        }
-    }
-
-    private static final String OTHER = "Overig";
-
-    private static final String[][] EXACT_TAGS = {
-            {"dance-pop", "Pop"}, {"synth-pop", "Pop"}, {"synthpop", "Pop"}, {"europop", "Pop"},
-            {"teen pop", "Pop"}, {"pop rap", "Hip-Hop"}, {"new wave", "Alternative & Indie"},
-            {"pop rock", "Rock"}, {"pop punk", "Punk"}, {"italo-disco", "Disco & Funk"},
-            {"italo disco", "Disco & Funk"}, {"hi-nrg", "Dance & House"}, {"dubstep", "Dance & House"},
-            {"electronic", "Electronic"}, {"trip hop", "Electronic"}, {"soft rock", "Rock"}
-    };
-
-    // Volgorde telt: specifieke genres eerst
-    private static final String[][] TAG_RULES = {
-            {"Nederpop", "nederpop", "levenslied", "nederlandstalig", "dutch"},
-            {"Eurodance", "eurodance", "euro house", "happy hardcore", "hands up", "bubblegum dance"},
-            {"Hip-Hop", "hip hop", "hip-hop", "rap", "grime"},
-            {"R&B & Soul", "r&b", "rnb", "rhythm and blues", "soul", "new jack swing", "motown"},
-            {"Disco & Funk", "disco", "funk", "boogie"},
-            {"Latin", "latin", "reggaeton", "salsa", "bachata", "merengue", "flamenco", "cumbia", "spanish"},
-            {"Reggae", "reggae", "dancehall", "ska", "dub"},
-            {"Metal", "metal"},
-            {"Alternative & Indie", "alternative", "indie", "grunge", "britpop", "shoegaze", "post-punk", "emo"},
-            {"Punk", "punk"},
-            {"Rock", "rock", "glam"},
-            {"Dance & House", "house", "dance", "techno", "trance", "edm", "electro", "hardstyle", "drum and bass", "big beat"},
-            {"Pop", "pop"},
-            {"Electronic", "ambient", "idm", "synthwave", "downtempo"},
-            {"Country & Folk", "country", "folk", "americana", "bluegrass"},
-            {"Jazz & Blues", "jazz", "blues", "swing"},
-            {"Klassiek", "classical", "opera", "orchestral"}
-    };
-
-    private static String genreFromTag(String tag) {
-        for (String[] e : EXACT_TAGS) {
-            if (tag.equals(e[0])) return e[1];
-        }
-        for (String[] rule : TAG_RULES) {
-            for (int i = 1; i < rule.length; i++) {
-                if (tag.contains(rule[i])) return rule[0];
-            }
-        }
-        return null;
-    }
-
-    /** Neemt de tag met de meeste stemmen die bij een bekend genre past. */
-    private static String genreFromTags(JSONArray tags) {
-        if (tags == null) return null;
-        List<JSONObject> list = new ArrayList<>();
-        for (int i = 0; i < tags.length(); i++) {
-            JSONObject t = tags.optJSONObject(i);
-            if (t != null) list.add(t);
-        }
-        Collections.sort(list, new Comparator<JSONObject>() {
-            @Override
-            public int compare(JSONObject a, JSONObject b) {
-                return b.optInt("count", 0) - a.optInt("count", 0);
-            }
-        });
-        for (JSONObject t : list) {
-            String g = genreFromTag(t.optString("name", "").toLowerCase(Locale.ROOT));
-            if (g != null) return g;
-        }
-        return null;
     }
 
     // ---------- Playback ----------
@@ -1390,6 +1387,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (isIndexScreenOpen()) {
+            cancelIndexing();
+            return;
+        }
         if (isPickerOpen()) {
             if (pickerDir != null) {
                 pickerUp();
@@ -1408,6 +1409,19 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (isIndexScreenOpen()) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+                    || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) {
+                startNow();
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_MENU) {
+                cancelIndexing();
+                return true;
+            }
+            return true;
+        }
         if (isPickerOpen()) {
             // De lijst regelt omhoog/omlaag/OK zelf; links = map omhoog
             if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && pickerDir != null) {
