@@ -318,11 +318,37 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean loadingShown = false;
+    private float lastBuffering = 0f;
+    private final Runnable showLoading = new Runnable() {
+        @Override
+        public void run() {
+            if (current() == null || isPickerOpen() || lastBuffering >= 100f) return;
+            loadingShown = true;
+            showStatus("LADEN… " + Math.round(lastBuffering) + "%");
+        }
+    };
+
+    /** Laadmelding pas tonen als het laden langer dan 2,5 sec duurt (dus niet tussen gewone clips). */
     private void onBuffering(float pct) {
+        lastBuffering = pct;
         if (current() == null || isPickerOpen()) return;
         if (pct < 100f) {
-            showStatus("LADEN… " + Math.round(pct) + "%");
+            if (loadingShown) {
+                showStatus("LADEN… " + Math.round(pct) + "%");
+            } else {
+                ui.removeCallbacks(showLoading);
+                ui.postDelayed(showLoading, 2500);
+            }
         } else {
+            hideLoading();
+        }
+    }
+
+    private void hideLoading() {
+        ui.removeCallbacks(showLoading);
+        if (loadingShown) {
+            loadingShown = false;
             hideStatus();
         }
     }
@@ -356,7 +382,8 @@ public class MainActivity extends Activity {
         switch (type) {
             case MediaPlayer.Event.Playing:
                 errorsInRow = 0;
-                hideStatus();
+                lastBuffering = 100f;
+                hideLoading();
                 if (pendingSeek > 0) {
                     player.setTime(pendingSeek);
                     pendingSeek = 0;
@@ -843,6 +870,63 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- Lijst van clips onthouden (snelstart) ----------
+
+    private File cacheFile(File dir) {
+        return new File(getFilesDir(), "scan_" + Integer.toHexString(dir.getAbsolutePath().hashCode()) + ".txt");
+    }
+
+    private List<Clip> loadClipCache(File dir) {
+        List<Clip> list = new ArrayList<>();
+        File f = cacheFile(dir);
+        if (!f.exists()) return list;
+        BufferedReader r = null;
+        try {
+            r = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            String line;
+            while ((line = r.readLine()) != null) {
+                if (line.isEmpty()) continue;
+                list.add(new Clip(line, new File(line).getName()));
+            }
+        } catch (IOException ignored) {
+        } finally {
+            if (r != null) try { r.close(); } catch (IOException ignored) { }
+        }
+        return list;
+    }
+
+    private void saveClipCache(File dir, List<Clip> clips) {
+        OutputStream out = null;
+        try {
+            out = new FileOutputStream(cacheFile(dir));
+            StringBuilder sb = new StringBuilder();
+            for (Clip c : clips) sb.append(c.path).append('\n');
+            out.write(sb.toString().getBytes("UTF-8"));
+        } catch (IOException ignored) {
+        } finally {
+            if (out != null) try { out.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    /** Nieuwe zoekresultaten verwerken zonder het afspelen te onderbreken. */
+    private void mergeLibrary(List<Clip> found) {
+        Set<String> foundPaths = new HashSet<>();
+        for (Clip c : found) foundPaths.add(c.path);
+        Set<String> have = new HashSet<>();
+        for (int i = library.size() - 1; i >= 0; i--) {
+            if (!foundPaths.contains(library.get(i).path)) library.remove(i);
+            else have.add(library.get(i).path);
+        }
+        for (int i = queue.size() - 1; i >= 0; i--) {
+            if (!foundPaths.contains(queue.get(i).path)) queue.remove(i);
+        }
+        for (Clip c : found) {
+            if (have.contains(c.path)) continue;
+            library.add(c);
+            queue.add(random.nextInt(queue.size() + 1), c); // willekeurig in de wachtrij
+        }
+    }
+
     private void startGenre(String genre) {
         List<Clip> list = new ArrayList<>();
         for (Clip c : folderClips) {
@@ -898,13 +982,25 @@ public class MainActivity extends Activity {
     /** Zoekt alle clips in een map; play=false zoekt stil op de achtergrond (voor de genre-kanalen). */
     private void scan(final File dir, final boolean play) {
         final int token = ++scanToken;
-        scanning = play;
-        if (play) showStatus("ZENDER AFSTEMMEN…");
+        liveStarted = false;
+        scanning = false;
+        if (play) {
+            // Snelstart 1: lijst van de vorige keer gebruiken en meteen beginnen
+            List<Clip> cached = loadClipCache(dir);
+            if (!cached.isEmpty()) {
+                liveStarted = true;
+                onScanned(cached);
+            } else {
+                scanning = true;
+                showStatus("ZENDER AFSTEMMEN…");
+            }
+        }
         new Thread(new Runnable() {
             @Override
             public void run() {
                 final List<Clip> found = new ArrayList<>();
-                walk(dir, found, 0, token);
+                walk(dir, found, 0, token, play);
+                saveClipCache(dir, found);
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
@@ -914,7 +1010,12 @@ public class MainActivity extends Activity {
                         folderClipsPath = dir.getAbsolutePath();
                         startGenreFetcher();
                         if (play) {
-                            onScanned(found);
+                            if (liveStarted) {
+                                if (playingGenre == null) mergeLibrary(found);
+                                if (library.isEmpty()) onScanned(found);
+                            } else {
+                                onScanned(found);
+                            }
                         } else {
                             refreshPickerRoot();
                         }
@@ -924,17 +1025,36 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void walk(File dir, final List<Clip> out, int depth, final int token) {
+    private boolean liveStarted = false;
+    private static final int QUICKSTART = 30;
+
+    private void walk(File dir, final List<Clip> out, int depth, final int token, final boolean play) {
         if (depth > MAX_DEPTH || dir == null || token != scanToken) return;
         File[] files = dir.listFiles();
         if (files == null) return;
-        for (File f : files) {
+        // willekeurige volgorde, zodat de snelstart-clips uit verschillende mappen komen
+        List<File> list = new ArrayList<>(Arrays.asList(files));
+        Collections.shuffle(list, random);
+        for (File f : list) {
             String name = f.getName();
             if (name.startsWith(".")) continue;
             if (f.isDirectory()) {
-                walk(f, out, depth + 1, token);
+                walk(f, out, depth + 1, token, play);
             } else if (isVideo(name)) {
                 out.add(new Clip(f.getAbsolutePath(), name));
+                if (play && out.size() == QUICKSTART) {
+                    // Snelstart 2: na de eerste clips al beginnen, de rest komt erbij
+                    final List<Clip> first = new ArrayList<>(out);
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (token != scanToken || liveStarted) return;
+                            liveStarted = true;
+                            scanning = false;
+                            onScanned(first);
+                        }
+                    });
+                }
                 if (out.size() % 250 == 0) {
                     final int n = out.size();
                     ui.post(new Runnable() {
