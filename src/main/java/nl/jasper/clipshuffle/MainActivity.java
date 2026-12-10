@@ -100,6 +100,7 @@ public class MainActivity extends Activity {
     // ---------- Talen (0 = Nederlands, 1 = English, 2 = Español) ----------
 
     private static final String PREF_LANG = "lang";
+    private static final boolean volumeLevel = true; // volume altijd gelijktrekken
     private int lang = 1;
 
     private static final Map<String, String[]> TEXT = new HashMap<>();
@@ -366,10 +367,7 @@ public class MainActivity extends Activity {
 
     private void setupPlayer() {
         ArrayList<String> options = new ArrayList<>();
-        // Volume gelijktrekken tussen clips
-        options.add("--audio-filter=normvol");
-        options.add("--norm-buff-size=20");
-        options.add("--norm-max-level=2.0");
+        // Volume gelijktrekken gebeurt per clip (zie play()), zodat het aan/uit kan
         // Geen ondertitels of OSD-tekst van VLC zelf
         options.add("--no-sub-autodetect-file");
         options.add("--no-spu");
@@ -1036,6 +1034,7 @@ public class MainActivity extends Activity {
             case E_LANG:
                 nextLanguage();
                 break;
+
             default:
                 break;
         }
@@ -1489,6 +1488,17 @@ public class MainActivity extends Activity {
         }
         Media media = new Media(libVLC, clip.path);
         if (hwOff) media.setHWDecoderEnabled(false, false);
+        if (volumeLevel) {
+            // Compressor: harde stukken zachter, daarna alles omhoog -> clips klinken even hard
+            media.addOption(":audio-filter=compressor");
+            media.addOption(":compressor-rms-peak=0.2");
+            media.addOption(":compressor-attack=20");
+            media.addOption(":compressor-release=400");
+            media.addOption(":compressor-threshold=-25");
+            media.addOption(":compressor-ratio=6");
+            media.addOption(":compressor-knee=4");
+            media.addOption(":compressor-makeup-gain=10");
+        }
         voutCount = 0;
         videoChecks = 0;
         ui.removeCallbacks(videoCheck);
