@@ -2,6 +2,7 @@ package nl.jasper.clipshuffle;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -84,6 +85,13 @@ public class MainActivity extends Activity {
     private static final int C_VCR_BLUE = 0xFF0018A8;
     private static final int C_VCR_GREEN = 0xFF39FF14;
 
+    // 90s graffiti-stijl (kleuren uit het logo)
+    private static final int G_PAPER = 0xFFFBFAF6;
+    private static final int G_INK = 0xFF111111;
+    private static final int G_YELLOW = 0xFFFFD21F;
+    private static final int G_CYAN = 0xFF1BA3C6;
+    private static final int G_RED = 0xFFE4252F;
+
     private static final Pattern JUNK = Pattern.compile(
             "\\s*[\\(\\[][^\\)\\]]*(official|video|clip|hd|hq|remaster|lyric|4k|1080|720|480|audio|vevo)[^\\)\\]]*[\\)\\]]",
             Pattern.CASE_INSENSITIVE);
@@ -114,9 +122,7 @@ public class MainActivity extends Activity {
         tx("none_found", "GEEN SIGNAAL\n\nGeen video's gevonden in deze map.\nDruk op TERUG voor een ander kanaal.",
                 "NO SIGNAL\n\nNo videos found in this folder.\nPress BACK for another channel.",
                 "SIN SEÑAL\n\nNo se encontraron vídeos en esta carpeta.\nPulsa ATRÁS para otro canal.");
-        tx("subtitle", "PLAY, DANCE, LISTEN, CHILL  ·  KANAAL KIEZEN",
-                "PLAY, DANCE, LISTEN, CHILL  ·  CHOOSE CHANNEL",
-                "PLAY, DANCE, LISTEN, CHILL  ·  ELEGIR CANAL");
+        tx("subtitle", "Kies je kanaal!", "Pick your channel!", "¡Elige tu canal!");
         tx("paused", "Gepauzeerd", "Paused", "En pausa");
         tx("internal", "INTERNE OPSLAG", "INTERNAL STORAGE", "ALMACENAMIENTO INTERNO");
         tx("choose_source", "BRON KIEZEN", "CHOOSE SOURCE", "ELEGIR ORIGEN");
@@ -297,6 +303,8 @@ public class MainActivity extends Activity {
     private Typeface heavy;
     private Typeface condensed;
     private Typeface vcr;
+    private Typeface marker; // Permanent Marker (spuitbus/stift)
+    private Typeface block;  // Archivo Black (dikke blokletters)
 
     private final Runnable hideInfo = new Runnable() {
         @Override
@@ -328,6 +336,16 @@ public class MainActivity extends Activity {
         heavy = Typeface.create("sans-serif-black", Typeface.ITALIC);
         condensed = Typeface.create("sans-serif-condensed", Typeface.BOLD);
         vcr = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
+        try {
+            marker = Typeface.createFromAsset(getAssets(), "fonts/marker.ttf");
+        } catch (Exception e) {
+            marker = heavy;
+        }
+        try {
+            block = Typeface.createFromAsset(getAssets(), "fonts/archivo_black.ttf");
+        } catch (Exception e) {
+            block = Typeface.DEFAULT_BOLD;
+        }
 
         setupPlayer();
         buildLayout();
@@ -503,12 +521,13 @@ public class MainActivity extends Activity {
         root.addView(info, ilp);
 
         status = new TextView(this);
-        status.setTypeface(vcr);
-        status.setTextColor(Color.WHITE);
+        status.setTypeface(block);
+        status.setTextColor(G_INK);
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         status.setGravity(Gravity.CENTER);
-        status.setBackgroundColor(C_VCR_BLUE);
-        status.setPadding(dp(48), dp(28), dp(48), dp(28));
+        status.setBackground(card(G_YELLOW, G_INK, 6));
+        status.setPadding(dp(48), dp(28), dp(54), dp(34));
+        status.setRotation(-1.5f);
         status.setVisibility(View.GONE);
         root.addView(status, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -518,11 +537,36 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
+    /** Kaartje met dikke zwarte rand en verschoven "schaduw" in 90s-stijl. */
+    private android.graphics.drawable.Drawable card(int fill, int shadow, int shadowDp) {
+        android.graphics.drawable.GradientDrawable sh = new android.graphics.drawable.GradientDrawable();
+        sh.setColor(shadow);
+        sh.setCornerRadius(dp(6));
+        android.graphics.drawable.GradientDrawable main = new android.graphics.drawable.GradientDrawable();
+        main.setColor(fill);
+        main.setCornerRadius(dp(6));
+        main.setStroke(dp(3), G_INK);
+        android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{sh, main});
+        int o = dp(shadowDp);
+        ld.setLayerInset(0, o, o, 0, 0);
+        ld.setLayerInset(1, 0, 0, o, o);
+        return ld;
+    }
+
+    private TextView gText(Typeface tf, float sp, int color) {
+        TextView tv = new TextView(this);
+        tv.setTypeface(tf);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        tv.setTextColor(color);
+        return tv;
+    }
+
     private void buildPicker(FrameLayout root) {
         picker = new LinearLayout(this);
         picker.setOrientation(LinearLayout.VERTICAL);
-        picker.setBackgroundColor(C_VCR_BLUE);
-        picker.setPadding(dp(64), dp(36), dp(64), dp(28));
+        picker.setBackgroundResource(R.drawable.bg_graffiti);
+        picker.setPadding(dp(64), dp(28), dp(96), dp(24));
         picker.setVisibility(View.GONE);
 
         LinearLayout header = new LinearLayout(this);
@@ -533,61 +577,73 @@ public class MainActivity extends Activity {
         logo.setImageResource(R.drawable.logo);
         logo.setAdjustViewBounds(true);
         logo.setScaleType(ImageView.ScaleType.FIT_START);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(0, dp(96), 1f);
-        header.addView(logo, logoLp);
-        header.setGravity(Gravity.TOP);
+        header.addView(logo, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(104)));
 
-        pickerClock = new TextView(this);
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setPadding(dp(24), 0, dp(16), 0);
+        pickerSub = gText(marker, 30, G_RED);
+        pickerSub.setText(t("subtitle"));
+        pickerSub.setRotation(-2f);
+        titles.addView(pickerSub);
+        pickerTitle = gText(block, 18, G_INK);
+        pickerTitle.setSingleLine(true);
+        pickerTitle.setEllipsize(TextUtils.TruncateAt.START);
+        pickerTitle.setPadding(dp(4), dp(6), 0, 0);
+        titles.addView(pickerTitle);
+        header.addView(titles, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        pickerClock = gText(block, 28, G_YELLOW);
         pickerClock.setText("--:--");
-        pickerClock.setTypeface(vcr);
-        pickerClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
-        pickerClock.setTextColor(C_VCR_GREEN);
+        android.graphics.drawable.GradientDrawable clockBg = new android.graphics.drawable.GradientDrawable();
+        clockBg.setColor(G_INK);
+        clockBg.setCornerRadius(dp(8));
+        pickerClock.setBackground(clockBg);
+        pickerClock.setPadding(dp(16), dp(6), dp(16), dp(8));
+        pickerClock.setRotation(3f);
         header.addView(pickerClock);
         picker.addView(header);
 
-        TextView sub = new TextView(this);
-        pickerSub = sub;
-        sub.setText(t("subtitle"));
-        sub.setTypeface(vcr);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        sub.setTextColor(C_CYAN);
-        picker.addView(sub);
-
-        pickerTitle = new TextView(this);
-        pickerTitle.setTypeface(vcr);
-        pickerTitle.setTextColor(Color.WHITE);
-        pickerTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        pickerTitle.setSingleLine(true);
-        pickerTitle.setEllipsize(TextUtils.TruncateAt.START);
-        pickerTitle.setPadding(0, dp(14), 0, dp(10));
-        picker.addView(pickerTitle);
-
-        View rule = new View(this);
-        rule.setBackgroundColor(Color.WHITE);
-        picker.addView(rule, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(2)));
-
         pickerList = new ListView(this);
         pickerList.setDivider(null);
+        pickerList.setDividerHeight(0);
         pickerList.setSelector(new ColorDrawable(Color.TRANSPARENT));
         pickerList.setItemsCanFocus(false);
         pickerList.setFocusable(true);
-        pickerList.setPadding(0, dp(8), 0, dp(8));
+        pickerList.setPadding(0, dp(14), 0, dp(10));
         pickerList.setClipToPadding(false);
         pickerAdapter = new ArrayAdapter<Entry>(this, 0, new ArrayList<Entry>()) {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
-                TextView tv = convertView instanceof TextView ? (TextView) convertView : new TextView(getContext());
+                FrameLayout wrap;
+                TextView tv;
+                if (convertView instanceof FrameLayout) {
+                    wrap = (FrameLayout) convertView;
+                    tv = (TextView) wrap.getChildAt(0);
+                } else {
+                    wrap = new FrameLayout(getContext());
+                    wrap.setPadding(dp(6), dp(4), dp(12), dp(4));
+                    wrap.setClipChildren(false);
+                    tv = new TextView(getContext());
+                    tv.setTypeface(block);
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+                    tv.setSingleLine(true);
+                    tv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                    wrap.addView(tv, new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+                }
                 Entry e = getItem(position);
                 tv.setText(e == null ? "" : e.label);
-                tv.setTypeface(vcr);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
-                tv.setSingleLine(true);
-                tv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-                tv.setPadding(dp(14), dp(9), dp(14), dp(9));
                 boolean sel = position == pickerSelected;
-                tv.setBackgroundColor(sel ? Color.WHITE : Color.TRANSPARENT);
-                tv.setTextColor(sel ? C_VCR_BLUE : (e != null && (e.type == E_PLAY_HERE || e.type == E_LAST)) ? C_YELLOW : Color.WHITE);
-                return tv;
+                boolean action = e != null && (e.type == E_PLAY_HERE || e.type == E_LAST);
+                boolean channel = e != null && e.type == E_GENRE;
+                int fill = sel ? G_YELLOW : Color.WHITE;
+                int shadow = sel ? G_CYAN : G_INK;
+                tv.setBackground(card(fill, shadow, sel ? 7 : 3));
+                tv.setPadding(dp(18), dp(9), dp(24), dp(13));
+                tv.setTextColor(sel ? G_INK : action ? G_RED : channel ? G_CYAN : G_INK);
+                tv.setRotation(sel ? -0.6f : 0f);
+                return wrap;
             }
         };
         pickerList.setAdapter(pickerAdapter);
@@ -613,16 +669,16 @@ public class MainActivity extends Activity {
         picker.addView(pickerList, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        View rule2 = new View(this);
-        rule2.setBackgroundColor(Color.WHITE);
-        picker.addView(rule2, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(2)));
-
-        pickerHint = new TextView(this);
-        pickerHint.setTypeface(vcr);
-        pickerHint.setTextColor(Color.WHITE);
-        pickerHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        pickerHint.setPadding(0, dp(10), 0, 0);
-        picker.addView(pickerHint);
+        pickerHint = gText(block, 13, Color.WHITE);
+        android.graphics.drawable.GradientDrawable hintBg = new android.graphics.drawable.GradientDrawable();
+        hintBg.setColor(G_INK);
+        hintBg.setCornerRadius(dp(6));
+        pickerHint.setBackground(hintBg);
+        pickerHint.setPadding(dp(16), dp(8), dp(16), dp(10));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hlp.setMargins(dp(6), dp(6), 0, 0);
+        picker.addView(pickerHint, hlp);
 
         root.addView(picker, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -632,7 +688,7 @@ public class MainActivity extends Activity {
         indexScreen = new LinearLayout(this);
         indexScreen.setOrientation(LinearLayout.VERTICAL);
         indexScreen.setGravity(Gravity.CENTER);
-        indexScreen.setBackgroundColor(C_VCR_BLUE);
+        indexScreen.setBackgroundResource(R.drawable.bg_graffiti);
         indexScreen.setPadding(dp(64), dp(32), dp(64), dp(32));
         indexScreen.setFocusable(true);
         indexScreen.setVisibility(View.GONE);
@@ -640,41 +696,42 @@ public class MainActivity extends Activity {
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.logo);
         logo.setAdjustViewBounds(true);
-        indexScreen.addView(logo, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(120)));
+        indexScreen.addView(logo, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(130)));
 
-        idxTitle = vcrText(24, C_CYAN);
-        idxTitle.setPadding(0, dp(20), 0, dp(12));
+        idxTitle = centered(gText(marker, 32, G_RED));
+        idxTitle.setRotation(-2f);
+        idxTitle.setPadding(0, dp(16), 0, dp(8));
         indexScreen.addView(idxTitle);
 
-        idxCount = vcrText(40, Color.WHITE);
+        idxCount = centered(gText(block, 44, G_INK));
         indexScreen.addView(idxCount);
 
-        idxBar = vcrText(26, C_YELLOW);
-        idxBar.setPadding(0, dp(10), 0, dp(10));
+        idxBar = centered(gText(Typeface.MONOSPACE, 26, G_CYAN));
+        idxBar.setPadding(0, dp(8), 0, dp(8));
         indexScreen.addView(idxBar);
 
-        idxFolder = vcrText(18, C_VCR_GREEN);
+        idxFolder = centered(gText(block, 16, G_INK));
         idxFolder.setSingleLine(true);
         idxFolder.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         indexScreen.addView(idxFolder);
 
-        idxNote = vcrText(16, Color.WHITE);
-        idxNote.setTypeface(Typeface.MONOSPACE);
-        idxNote.setPadding(0, dp(24), 0, dp(6));
+        idxNote = centered(gText(Typeface.DEFAULT, 16, G_INK));
+        idxNote.setPadding(0, dp(22), 0, dp(10));
         indexScreen.addView(idxNote);
 
-        idxHint = vcrText(16, C_CYAN);
+        idxHint = centered(gText(block, 14, Color.WHITE));
+        android.graphics.drawable.GradientDrawable hintBg = new android.graphics.drawable.GradientDrawable();
+        hintBg.setColor(G_INK);
+        hintBg.setCornerRadius(dp(6));
+        idxHint.setBackground(hintBg);
+        idxHint.setPadding(dp(16), dp(8), dp(16), dp(10));
         indexScreen.addView(idxHint);
 
         root.addView(indexScreen, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
-    private TextView vcrText(float sp, int color) {
-        TextView tv = new TextView(this);
-        tv.setTypeface(vcr);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        tv.setTextColor(color);
+    private TextView centered(TextView tv) {
         tv.setGravity(Gravity.CENTER);
         return tv;
     }
@@ -723,6 +780,12 @@ public class MainActivity extends Activity {
     }
 
     private void onTick() {
+        if (++refreshTickCount >= 120) { // ~1 minuut
+            refreshTickCount = 0;
+            if (current() != null && System.currentTimeMillis() - lastRefresh > REFRESH_EVERY_MS) {
+                refreshInBackground();
+            }
+        }
         if (isIndexScreenOpen()) {
             updateIndexScreen();
             return;
@@ -985,11 +1048,7 @@ public class MainActivity extends Activity {
         player.stop();
         playingFolder = dir.getAbsolutePath();
         playingGenre = null;
-        if (playingFolder.equals(folderClipsPath) && !folderClips.isEmpty()) {
-            onScanned(new ArrayList<>(folderClips));
-        } else {
-            scan(dir, true);
-        }
+        scan(dir, true);
     }
 
     // ---------- Lijst van clips onthouden (snelstart) ----------
@@ -1104,6 +1163,7 @@ public class MainActivity extends Activity {
     /** Zoekt alle clips in een map; play=false zoekt stil op de achtergrond (voor de genre-kanalen). */
     private void scan(final File dir, final boolean play) {
         final int token = ++scanToken;
+        lastRefresh = System.currentTimeMillis();
         liveStarted = false;
         scanning = false;
         scanCount = 0;
@@ -1154,6 +1214,75 @@ public class MainActivity extends Activity {
             }
         }).start();
     }
+
+    private long lastRefresh = 0;
+    private int refreshTickCount = 0;
+    private static final long REFRESH_EVERY_MS = 10 * 60 * 1000; // elke 10 minuten tijdens het kijken
+
+    /**
+     * Kijkt op de achtergrond of er clips bij zijn gekomen of verwijderd, zonder het afspelen te onderbreken.
+     * Vraagt Android eerst om de map opnieuw te registreren, zodat net gekopieerde bestanden zichtbaar zijn.
+     */
+    private void refreshInBackground() {
+        final String path = folderClipsPath != null ? folderClipsPath
+                : getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_LAST, null);
+        if (path == null || scanning || isIndexScreenOpen()) return;
+        final File dir = new File(path);
+        if (!dir.isDirectory()) return;
+        lastRefresh = System.currentTimeMillis();
+        final int token = ++scanToken;
+        try {
+            android.media.MediaScannerConnection.scanFile(this, new String[]{path}, null, null);
+        } catch (Exception ignored) {
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<Clip> found = Collections.synchronizedList(new ArrayList<Clip>());
+                walk(dir, found, 0, token);
+                if (token != scanToken) return;
+                final List<Clip> all;
+                synchronized (found) {
+                    all = new ArrayList<>(found);
+                }
+                saveClipCache(dir, all);
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token != scanToken) return;
+                        folderClips = new ArrayList<>(all);
+                        folderClipsPath = dir.getAbsolutePath();
+                        if (current() != null && dir.getAbsolutePath().equals(playingFolder)) {
+                            if (playingGenre == null) {
+                                mergeLibrary(all);
+                            } else {
+                                List<Clip> inChannel = new ArrayList<>();
+                                for (Clip c : all) {
+                                    if (playingGenre.equals(channelOf(c))) inChannel.add(c);
+                                }
+                                mergeLibrary(inChannel);
+                            }
+                        }
+                        refreshPickerRoot();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** USB-stick of harde schijf aangesloten/verwijderd: lijsten bijwerken. */
+    private final android.content.BroadcastReceiver mediaReceiver = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, android.content.Intent intent) {
+            ui.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    refreshPickerRoot();
+                    refreshInBackground();
+                }
+            }, 2000);
+        }
+    };
 
     /** OK tijdens de eerste indexering: beginnen met wat er al gevonden is. */
     private void startNow() {
@@ -1404,6 +1533,7 @@ public class MainActivity extends Activity {
         } else {
             File start = playingFolder != null ? new File(playingFolder) : null;
             openPicker(start != null && start.isDirectory() ? start : null, current() != null);
+            refreshInBackground();
         }
     }
 
@@ -1477,6 +1607,19 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         player.attachViews(videoLayout, null, false, false);
+        try {
+            android.content.IntentFilter filter = new android.content.IntentFilter();
+            filter.addAction(android.content.Intent.ACTION_MEDIA_MOUNTED);
+            filter.addAction(android.content.Intent.ACTION_MEDIA_UNMOUNTED);
+            filter.addAction(android.content.Intent.ACTION_MEDIA_SCANNER_FINISHED);
+            filter.addDataScheme("file");
+            registerReceiver(mediaReceiver, filter);
+        } catch (Exception ignored) {
+        }
+        // Terug naar de app (bijv. na het kopiëren van nieuwe clips): even opnieuw kijken
+        if (lastRefresh > 0 && System.currentTimeMillis() - lastRefresh > 30000) {
+            refreshInBackground();
+        }
         Clip c = current();
         if (c != null && pendingSeek > 0) {
             play(c, pendingSeek);
@@ -1492,6 +1635,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        try {
+            unregisterReceiver(mediaReceiver);
+        } catch (Exception ignored) {
+        }
         if (current() != null) {
             long t = player.getTime();
             pendingSeek = t > 0 ? t : 1;

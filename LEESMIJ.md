@@ -21,12 +21,15 @@ Bij het openen zie je een mappenkiezer:
 - Kies anders *Interne opslag* of je *USB-stick*, blader naar je map en kies **▶ Deze map afspelen**. Submappen worden meegenomen.
 - Tip: noem bestanden `Artiest - Titel.ext`, dat wordt in beeld getoond.
 
-## Genre-kanalen
-PDLC zoekt per artiest het genre op bij MusicBrainz (gratis, geen account nodig) en onthoudt dat op de TV.
-In het startscherm verschijnen dan kanalen als **♫ KANAAL ROCK (412)**.
-- Werkt op basis van de artiest in de bestandsnaam: `Artiest - Titel.mp4`.
-- MusicBrainz staat 1 zoekopdracht per seconde toe: de eerste keer duurt het dus even (± 1 min per 55 artiesten). Je kunt intussen gewoon kijken.
-- Geen internet? Dan gaat het opzoeken de volgende keer verder.
+## Kanalen
+Elke submap van je gekozen map wordt automatisch een kanaal in het hoofdscherm, bijvoorbeeld:
+
+    Music Videos/
+      80s/          -> ♫ KANAAL 80S
+      Eurodance/    -> ♫ KANAAL EURODANCE
+      Nederpop/     -> ♫ KANAAL NEDERPOP
+
+**▶ ALLES** speelt alle submappen door elkaar. Diepere mappen (bijv. `80s/Synthpop/`) horen bij hun bovenste map.
 
 ## Bediening
 | Knop | Afspelen | Mappenkiezer |
