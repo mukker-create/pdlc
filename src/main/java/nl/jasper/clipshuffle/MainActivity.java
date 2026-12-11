@@ -150,6 +150,11 @@ public class MainActivity extends Activity {
         tx("idx_hint", "OK = NU AL BEGINNEN   ·   TERUG = ANNULEREN",
                 "OK = START NOW   ·   BACK = CANCEL",
                 "OK = EMPEZAR YA   ·   ATRÁS = CANCELAR");
+        tx("new_clips", "+%d NIEUWE CLIPS", "+%d NEW CLIPS", "+%d CLIPS NUEVOS");
+        tx("checking", "NIEUWE CLIPS ZOEKEN…   ", "CHECKING FOR NEW CLIPS…   ", "BUSCANDO CLIPS NUEVOS…   ");
+        tx("allfiles", "Zet PDLC aan bij 'Toegang tot alle bestanden'\nen druk daarna op TERUG.",
+                "Turn on PDLC under 'All files access'\nthen press BACK.",
+                "Activa PDLC en 'Acceso a todos los archivos'\ny pulsa ATRÁS.");
         tx("language", "◆ TAAL: NEDERLANDS   (OK = WISSELEN)", "◆ LANGUAGE: ENGLISH   (OK = CHANGE)", "◆ IDIOMA: ESPAÑOL   (OK = CAMBIAR)");
     }
 
@@ -357,6 +362,7 @@ public class MainActivity extends Activity {
         if (hasPermission()) {
             openPicker(null, false);
             preloadLastFolder();
+            askAllFilesAccessOnce();
         } else {
             showStatus(t("access_short"));
             requestVideoPermission();
@@ -532,6 +538,20 @@ public class MainActivity extends Activity {
 
         buildPicker(root);
         buildIndexScreen(root);
+
+        sticker = new TextView(this);
+        sticker.setTypeface(block);
+        sticker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        sticker.setTextColor(G_INK);
+        sticker.setBackground(card(G_YELLOW, G_INK, 4));
+        sticker.setPadding(dp(18), dp(8), dp(22), dp(12));
+        sticker.setRotation(2f);
+        sticker.setVisibility(View.GONE);
+        FrameLayout.LayoutParams slp2 = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        slp2.setMargins(0, dp(130), dp(48), 0);
+        root.addView(sticker, slp2);
         setContentView(root);
     }
 
@@ -965,7 +985,33 @@ public class MainActivity extends Activity {
     private String rootHint(boolean empty) {
         if (empty) return t("no_storage");
         String base = t("root_hint") + (pickerFromPlayback ? t("continue") : t("exit"));
+        if (refreshing) base = t("checking") + base;
         return base;
+    }
+
+    private boolean refreshing = false;
+    private TextView sticker;
+    private final Runnable hideSticker = new Runnable() {
+        @Override
+        public void run() {
+            sticker.animate().alpha(0f).setDuration(500).start();
+        }
+    };
+
+    private void setRefreshing(boolean on) {
+        if (refreshing == on) return;
+        refreshing = on;
+        if (isPickerOpen() && pickerDir == null) pickerHint.setText(rootHint(pickerAdapter.isEmpty()));
+    }
+
+    /** Klein geel stickertje rechtsboven, verdwijnt na 4 sec. */
+    private void showSticker(String text) {
+        ui.removeCallbacks(hideSticker);
+        sticker.animate().cancel();
+        sticker.setText(text);
+        sticker.setAlpha(1f);
+        sticker.setVisibility(View.VISIBLE);
+        ui.postDelayed(hideSticker, 4000);
     }
 
     /** Lijst opnieuw opbouwen zonder de selectie kwijt te raken. */
@@ -1134,6 +1180,32 @@ public class MainActivity extends Activity {
                 : Manifest.permission.READ_EXTERNAL_STORAGE;
     }
 
+    private boolean hasAllFilesAccess() {
+        return Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager();
+    }
+
+    /** Eenmalig vragen om "Toegang tot alle bestanden", zodat nieuwe clips direct zichtbaar zijn. */
+    private void askAllFilesAccessOnce() {
+        if (Build.VERSION.SDK_INT < 30 || hasAllFilesAccess()) return;
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getBoolean("asked_all_files", false)) return;
+        prefs.edit().putBoolean("asked_all_files", true).apply();
+        try {
+            startActivity(new android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    android.net.Uri.parse("package:" + getPackageName())));
+            showSticker(t("allfiles"));
+        } catch (Exception e) {
+            try {
+                startActivity(new android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                showSticker(t("allfiles"));
+            } catch (Exception ignored) {
+                // Deze TV heeft dat scherm niet: dan werkt het via het wachten op Android
+            }
+        }
+    }
+
     private boolean hasPermission() {
         if (Build.VERSION.SDK_INT < 23) return true;
         return checkSelfPermission(videoPermission()) == PackageManager.PERMISSION_GRANTED;
@@ -1152,6 +1224,7 @@ public class MainActivity extends Activity {
         if (hasPermission()) {
             openPicker(null, false);
             preloadLastFolder();
+            askAllFilesAccessOnce();
         } else {
             showStatus(t("access"));
         }
@@ -1181,7 +1254,10 @@ public class MainActivity extends Activity {
                 showIndexScreen();
             }
         }
-        new Thread(new Runnable() {
+        final boolean fromCache = liveStarted;
+        final int knownBefore = fromCache ? library.size() : 0;
+        if (fromCache) setRefreshing(true);
+        Runnable work = new Runnable() {
             @Override
             public void run() {
                 walk(dir, found, 0, token);
@@ -1193,9 +1269,13 @@ public class MainActivity extends Activity {
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
+                        setRefreshing(false);
                         if (token != scanToken) return;
                         scanning = false;
                         hideIndexScreen();
+                        if (fromCache && all.size() > knownBefore) {
+                            showSticker(t("new_clips", all.size() - knownBefore));
+                        }
                         folderClips = new ArrayList<>(all);
                         folderClipsPath = dir.getAbsolutePath();
                         if (play) {
@@ -1211,7 +1291,12 @@ public class MainActivity extends Activity {
                     }
                 });
             }
-        }).start();
+        };
+        if (fromCache) {
+            afterMediaScan(dir.getAbsolutePath(), work);
+        } else {
+            new Thread(work).start();
+        }
     }
 
     private long lastRefresh = 0;
@@ -1230,16 +1315,60 @@ public class MainActivity extends Activity {
         if (!dir.isDirectory()) return;
         lastRefresh = System.currentTimeMillis();
         final int token = ++scanToken;
-        try {
-            android.media.MediaScannerConnection.scanFile(this, new String[]{path}, null, null);
-        } catch (Exception ignored) {
-        }
-        new Thread(new Runnable() {
+        setRefreshing(true);
+        afterMediaScan(path, new Runnable() {
             @Override
             public void run() {
+                walkAndMerge(dir, token);
+            }
+        });
+    }
+
+    /**
+     * Vraagt Android de map (met submappen) opnieuw te registreren en wacht daarop,
+     * zodat net gekopieerde bestanden zichtbaar zijn. Na max. 20 sec gaat hij toch door.
+     */
+    private void afterMediaScan(String path, final Runnable then) {
+        final java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final Runnable go = new Runnable() {
+            @Override
+            public void run() {
+                if (done.compareAndSet(false, true)) new Thread(then).start();
+            }
+        };
+        if (hasAllFilesAccess()) {
+            go.run(); // met volledige toegang ziet de app alles direct
+            return;
+        }
+        try {
+            android.media.MediaScannerConnection.scanFile(this, new String[]{path}, null,
+                    new android.media.MediaScannerConnection.OnScanCompletedListener() {
+                        @Override
+                        public void onScanCompleted(String p, android.net.Uri uri) {
+                            go.run();
+                        }
+                    });
+        } catch (Exception e) {
+            go.run();
+            return;
+        }
+        ui.postDelayed(go, 20000);
+    }
+
+    private void walkAndMerge(final File dir, final int token) {
+        {
+            {
                 final List<Clip> found = Collections.synchronizedList(new ArrayList<Clip>());
                 walk(dir, found, 0, token);
-                if (token != scanToken) return;
+                if (token != scanToken) {
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            setRefreshing(false);
+                        }
+                    });
+                    return;
+                }
                 final List<Clip> all;
                 synchronized (found) {
                     all = new ArrayList<>(found);
@@ -1248,9 +1377,12 @@ public class MainActivity extends Activity {
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
+                        setRefreshing(false);
                         if (token != scanToken) return;
+                        int before = countKnown(dir.getAbsolutePath());
                         folderClips = new ArrayList<>(all);
                         folderClipsPath = dir.getAbsolutePath();
+                        int added = Math.max(0, all.size() - before);
                         if (current() != null && dir.getAbsolutePath().equals(playingFolder)) {
                             if (playingGenre == null) {
                                 mergeLibrary(all);
@@ -1262,11 +1394,19 @@ public class MainActivity extends Activity {
                                 mergeLibrary(inChannel);
                             }
                         }
+                        if (added > 0 && before > 0) showSticker(t("new_clips", added));
                         refreshPickerRoot();
                     }
                 });
             }
-        }).start();
+        }
+    }
+
+
+    /** Aantal clips dat we al kenden van deze map (voor de melding "+12 nieuwe clips"). */
+    private int countKnown(String path) {
+        if (path.equals(folderClipsPath)) return folderClips.size();
+        return 0;
     }
 
     /** USB-stick of harde schijf aangesloten/verwijderd: lijsten bijwerken. */
@@ -1630,10 +1770,21 @@ public class MainActivity extends Activity {
         if (lastRefresh > 0 && System.currentTimeMillis() - lastRefresh > 30000) {
             refreshInBackground();
         }
-        Clip c = current();
-        if (c != null && pendingSeek > 0) {
-            play(c, pendingSeek);
+        // Terug in de app (bijv. TV uit stand-by): opnieuw schudden en met een willekeurige clip beginnen
+        if (current() != null && !library.isEmpty()) {
+            restartShuffle();
         }
+    }
+
+    private void restartShuffle() {
+        queue.clear(); // nieuwe willekeurige volgorde
+        pendingSeek = 0;
+        hwOff = false;
+        if (isPickerOpen()) return; // in het menu: de nieuwe volgorde begint zodra je verder kijkt
+        history.clear();
+        historyPos = -1;
+        paused = false;
+        next();
     }
 
     @Override
