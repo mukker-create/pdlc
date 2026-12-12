@@ -28,10 +28,12 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
-import org.videolan.libvlc.LibVLC;
-import org.videolan.libvlc.Media;
-import org.videolan.libvlc.MediaPlayer;
-import org.videolan.libvlc.util.VLCVideoLayout;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.ui.AspectRatioFrameLayout;
+import androidx.media3.ui.PlayerView;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -57,7 +59,8 @@ import java.util.regex.Pattern;
  * PDLC — Play, Dance, Listen, Chill
  * Speelt lokale videoclips in willekeurige volgorde af, met een retro (jaren-90 videorecorder)
  * startscherm om de map te kiezen.
- * Gebruikt libVLC, zodat vrijwel elk formaat werkt, met automatische volume-normalisatie.
+ * Gebruikt ExoPlayer (de standaardspeler van Android), zodat beeld en geluid via de TV zelf
+ * worden afgestemd, net als in de eigen mediaspeler van de TV.
  *
  * Tijdens het afspelen:
  *   Rechts / Volgende      -> volgende clip
@@ -100,7 +103,6 @@ public class MainActivity extends Activity {
     // ---------- Talen (0 = Nederlands, 1 = English, 2 = Español) ----------
 
     private static final String PREF_LANG = "lang";
-    private static final boolean volumeLevel = true; // volume altijd gelijktrekken
     private int lang = 1;
 
     private static final Map<String, String[]> TEXT = new HashMap<>();
@@ -114,7 +116,7 @@ public class MainActivity extends Activity {
         tx("access", "PDLC HEEFT TOEGANG TOT JE VIDEO'S NODIG\nDRUK OP OK OM HET OPNIEUW TE VRAGEN",
                 "PDLC NEEDS ACCESS TO YOUR VIDEOS\nPRESS OK TO ASK AGAIN",
                 "PDLC NECESITA ACCESO A TUS VÍDEOS\nPULSA OK PARA VOLVER A PREGUNTAR");
-        tx("loading", "LADEN… %d%%", "LOADING… %d%%", "CARGANDO… %d%%");
+        tx("loading", "LADEN…", "LOADING…", "CARGANDO…");
         tx("no_signal_next", "GEEN SIGNAAL\nVOLGENDE CLIP…", "NO SIGNAL\nNEXT CLIP…", "SIN SEÑAL\nSIGUIENTE CLIP…");
         tx("no_picture_next", "GEEN BEELD\nVOLGENDE CLIP…", "NO PICTURE\nNEXT CLIP…", "SIN IMAGEN\nSIGUIENTE CLIP…");
         tx("cant_play", "GEEN SIGNAAL\n\nDeze video's kunnen niet worden afgespeeld.\nDruk op TERUG voor een andere map.",
@@ -258,9 +260,12 @@ public class MainActivity extends Activity {
 
     // ---------- State ----------
 
-    private LibVLC libVLC;
-    private MediaPlayer player;
-    private VLCVideoLayout videoLayout;
+    private ExoPlayer player;
+    private PlayerView videoLayout;
+
+    private static final int EV_PLAYING = 1;
+    private static final int EV_END = 2;
+    private static final int EV_ERROR = 3;
 
     private TextView info;
     private TextView status;
@@ -372,36 +377,27 @@ public class MainActivity extends Activity {
     // ---------- Player ----------
 
     private void setupPlayer() {
-        ArrayList<String> options = new ArrayList<>();
-        // Volume gelijktrekken gebeurt per clip (zie play()), zodat het aan/uit kan
-        // Geen ondertitels of OSD-tekst van VLC zelf
-        options.add("--no-sub-autodetect-file");
-        options.add("--no-spu");
-        options.add("--no-osd");
-        options.add("--no-video-title-show");
-        // Ruimere buffer voor grote bestanden en trage externe schijven
-        options.add("--file-caching=3000");
-
-        libVLC = new LibVLC(this, options);
-        player = new MediaPlayer(libVLC);
-        player.setEventListener(new MediaPlayer.EventListener() {
+        player = new ExoPlayer.Builder(this).build();
+        player.addListener(new Player.Listener() {
             @Override
-            public void onEvent(final MediaPlayer.Event event) {
-                final int type = event.type;
-                final float buffering = type == MediaPlayer.Event.Buffering ? event.getBuffering() : 0f;
-                final int vouts = type == MediaPlayer.Event.Vout ? event.getVoutCount() : -1;
-                ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (type == MediaPlayer.Event.Buffering) {
-                            onBuffering(buffering);
-                        } else if (type == MediaPlayer.Event.Vout) {
-                            voutCount = vouts;
-                        } else {
-                            handlePlayerEvent(type);
-                        }
-                    }
-                });
+            public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_BUFFERING) {
+                    onBuffering(0f);
+                } else if (state == Player.STATE_READY) {
+                    handlePlayerEvent(EV_PLAYING);
+                } else if (state == Player.STATE_ENDED) {
+                    handlePlayerEvent(EV_END);
+                }
+            }
+
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                handlePlayerEvent(EV_ERROR);
+            }
+
+            @Override
+            public void onRenderedFirstFrame() {
+                voutCount = 1;
             }
         });
     }
@@ -413,7 +409,7 @@ public class MainActivity extends Activity {
         public void run() {
             if (current() == null || isPickerOpen() || lastBuffering >= 100f) return;
             loadingShown = true;
-            showStatus(t("loading", Math.round(lastBuffering)));
+            showStatus(t("loading"));
         }
     };
 
@@ -423,7 +419,7 @@ public class MainActivity extends Activity {
         if (current() == null || isPickerOpen()) return;
         if (pct < 100f) {
             if (loadingShown) {
-                showStatus(t("loading", Math.round(pct)));
+                showStatus(t("loading"));
             } else {
                 ui.removeCallbacks(showLoading);
                 ui.postDelayed(showLoading, 2500);
@@ -446,7 +442,7 @@ public class MainActivity extends Activity {
         if (current() == null || paused || isPickerOpen()) return;
         if (voutCount > 0) return;
         videoChecks++;
-        if (!player.isPlaying()) {
+        if (player.getPlaybackState() != Player.STATE_READY) {
             // nog aan het laden (grote of trage schijf): even geduld, max ~40 sec
             if (videoChecks < 10) {
                 ui.postDelayed(videoCheck, 4000);
@@ -462,21 +458,17 @@ public class MainActivity extends Activity {
 
     private void handlePlayerEvent(int type) {
         switch (type) {
-            case MediaPlayer.Event.Playing:
+            case EV_PLAYING:
                 errorsInRow = 0;
                 lastBuffering = 100f;
                 hideLoading();
-                if (pendingSeek > 0) {
-                    player.setTime(pendingSeek);
-                    pendingSeek = 0;
-                }
                 if (paused || isPickerOpen()) player.pause();
                 break;
-            case MediaPlayer.Event.EndReached:
+            case EV_END:
                 ui.removeCallbacks(playNext);
                 ui.post(playNext);
                 break;
-            case MediaPlayer.Event.EncounteredError:
+            case EV_ERROR:
                 errorsInRow++;
                 if (errorsInRow >= 10) {
                     showStatus(t("cant_play"));
@@ -500,8 +492,13 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
-        videoLayout = new VLCVideoLayout(this);
+        videoLayout = new PlayerView(this);
+        videoLayout.setUseController(false);
+        videoLayout.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        videoLayout.setShutterBackgroundColor(Color.BLACK);
+        videoLayout.setBackgroundColor(Color.BLACK);
         videoLayout.setFocusable(false);
+        videoLayout.setPlayer(player);
         root.addView(videoLayout, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -902,7 +899,7 @@ public class MainActivity extends Activity {
     private void openPicker(File dir, boolean fromPlayback) {
         if (!isPickerOpen()) {
             pickerFromPlayback = fromPlayback;
-            if (fromPlayback && current() != null && player.isPlaying()) player.pause();
+            if (fromPlayback && current() != null) player.pause();
             hideInfoNow();
         }
         hideStatus();
@@ -1608,7 +1605,7 @@ public class MainActivity extends Activity {
             hwOff = false;
             play(current(), 0);
         } else {
-            player.setTime(0);
+            player.seekTo(0);
             showCurrentInfo();
         }
     }
@@ -1617,36 +1614,24 @@ public class MainActivity extends Activity {
         if (clip == null) return;
         hideStatus();
         if (!new File(clip.path).canRead()) {
-            handlePlayerEvent(MediaPlayer.Event.EncounteredError);
+            handlePlayerEvent(EV_ERROR);
             return;
-        }
-        Media media = new Media(libVLC, clip.path);
-        media.setHWDecoderEnabled(true, false); // altijd de hardware-decoder van de TV
-        if (volumeLevel) {
-            // Compressor: harde stukken zachter, daarna alles omhoog -> clips klinken even hard
-            media.addOption(":audio-filter=compressor");
-            media.addOption(":compressor-rms-peak=0.2");
-            media.addOption(":compressor-attack=20");
-            media.addOption(":compressor-release=400");
-            media.addOption(":compressor-threshold=-25");
-            media.addOption(":compressor-ratio=6");
-            media.addOption(":compressor-knee=4");
-            media.addOption(":compressor-makeup-gain=10");
         }
         voutCount = 0;
         videoChecks = 0;
         ui.removeCallbacks(videoCheck);
         ui.postDelayed(videoCheck, 6000);
-        pendingSeek = startAt;
-        player.setMedia(media);
-        media.release();
-        player.play();
+        pendingSeek = 0;
+        player.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(new File(clip.path))));
+        player.prepare();
+        if (startAt > 0) player.seekTo(startAt);
+        player.setPlayWhenReady(!paused && !isPickerOpen());
         showCurrentInfo();
     }
 
     private void togglePause() {
         if (current() == null) return;
-        if (player.isPlaying()) {
+        if (player.getPlayWhenReady()) {
             player.pause();
             paused = true;
         } else {
@@ -1750,7 +1735,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        player.attachViews(videoLayout, null, false, false);
         try {
             android.content.IntentFilter filter = new android.content.IntentFilter();
             filter.addAction(android.content.Intent.ACTION_MEDIA_MOUNTED);
@@ -1794,21 +1778,14 @@ public class MainActivity extends Activity {
             unregisterReceiver(mediaReceiver);
         } catch (Exception ignored) {
         }
-        if (current() != null) {
-            long t = player.getTime();
-            pendingSeek = t > 0 ? t : 1;
-        }
         player.stop();
-        player.detachViews();
     }
 
     @Override
     protected void onDestroy() {
         scanToken++;
         ui.removeCallbacksAndMessages(null);
-        player.setEventListener(null);
         player.release();
-        libVLC.release();
         super.onDestroy();
     }
 }
