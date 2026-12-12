@@ -8,21 +8,12 @@ android {
 
     defaultConfig {
         applicationId 'nl.jasper.clipshuffle'
-        minSdk 21
+        minSdk 23
         targetSdk 34
-        versionCode 4
-        versionName '4.0'
-        ndk {
-            // Google TV-apparaten zijn ARM; andere architecturen weglaten scheelt veel MB's
-            abiFilters 'armeabi-v7a', 'arm64-v8a'
-        }
+        versionCode 5
+        versionName '5.0'
     }
 
-    packaging {
-        jniLibs {
-            useLegacyPackaging true
-        }
-    }
 
     // Vaste sleutel in de repo, zodat updates over de oude versie heen geïnstalleerd kunnen worden.
     signingConfigs {
@@ -46,6 +37,7 @@ android {
 }
 
 dependencies {
-    // VLC-speler: speelt vrijwel elk video- en audioformaat af
-    implementation 'org.videolan.android:libvlc-all:3.7.6'
+    // ExoPlayer (Media3): de standaardspeler van Android, gebruikt de decoders en AV-sync van de TV
+    implementation 'androidx.media3:media3-exoplayer:1.6.1'
+    implementation 'androidx.media3:media3-ui:1.6.1'
 }
