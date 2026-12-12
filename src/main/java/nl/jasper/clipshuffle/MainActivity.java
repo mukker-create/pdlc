@@ -456,14 +456,8 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        if (!hwOff) {
-            hwOff = true;
-            long t = player.getTime();
-            play(current(), t > 0 ? t : 0);
-        } else {
-            showStatus(t("no_picture_next"));
-            ui.postDelayed(playNext, 1500);
-        }
+        // Speelt hij wel? Dan niets doen: nooit automatisch naar de (trage) software-decoder,
+        // want dan loopt het beeld op een TV achter op het geluid.
     }
 
     private void handlePlayerEvent(int type) {
@@ -1627,7 +1621,7 @@ public class MainActivity extends Activity {
             return;
         }
         Media media = new Media(libVLC, clip.path);
-        if (hwOff) media.setHWDecoderEnabled(false, false);
+        media.setHWDecoderEnabled(true, false); // altijd de hardware-decoder van de TV
         if (volumeLevel) {
             // Compressor: harde stukken zachter, daarna alles omhoog -> clips klinken even hard
             media.addOption(":audio-filter=compressor");
