@@ -996,9 +996,10 @@ public class MainActivity extends Activity {
                 });
                 for (File f : folders) {
                     int n = countUnder(f.getAbsolutePath());
-                    String label = "□ " + f.getName().toUpperCase(Locale.ROOT) + (n > 0 ? "  (" + n + ")" : "");
+                    String label = "□ " + f.getName().toUpperCase(Locale.ROOT) + (n >= 0 ? "  (" + n + ")" : "");
                     entries.add(new Entry(E_FOLDER, label, f));
                 }
+                countFoldersInBackground(dir, folders);
             }
         }
 
@@ -1126,11 +1127,58 @@ public class MainActivity extends Activity {
      * -1 als deze map buiten de geïndexeerde map valt (dan weten we het niet zonder te zoeken).
      */
     private int countUnder(String path) {
-        if (folderClipsPath == null) return -1;
-        if (!path.equals(folderClipsPath) && !path.startsWith(folderClipsPath + "/")) return -1;
-        String prefix = path + "/";
+        if (folderClipsPath != null && (path.equals(folderClipsPath) || path.startsWith(folderClipsPath + "/"))) {
+            String prefix = path + "/";
+            int n = 0;
+            for (Clip c : folderClips) if (c.path.startsWith(prefix)) n++;
+            return n;
+        }
+        Integer known = countCache.get(path);
+        return known == null ? -1 : known;
+    }
+
+    // Aantallen van mappen buiten de geïndexeerde map, op de achtergrond geteld
+    private final java.util.concurrent.ConcurrentHashMap<String, Integer> countCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private int countToken = 0;
+
+    /** Telt op de achtergrond de clips in mappen waarvan we het aantal nog niet weten, en ververst daarna het menu. */
+    private void countFoldersInBackground(final File current, final List<File> folders) {
+        final List<File> todo = new ArrayList<>();
+        if (countUnder(current.getAbsolutePath()) < 0) todo.add(current);
+        for (File f : folders) if (countUnder(f.getAbsolutePath()) < 0) todo.add(f);
+        if (todo.isEmpty()) return;
+        final int token = ++countToken;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                for (File f : todo) {
+                    if (token != countToken) return;
+                    countCache.put(f.getAbsolutePath(), countVideos(f, 0));
+                }
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token == countToken && isPickerOpen() && current.equals(pickerDir)) {
+                            refreshPickerCurrent();
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private int countVideos(File dir, int depth) {
+        if (depth > MAX_DEPTH) return 0;
+        File[] files = dir.listFiles();
+        if (files == null) return 0;
         int n = 0;
-        for (Clip c : folderClips) if (c.path.startsWith(prefix)) n++;
+        for (File f : files) {
+            String name = f.getName();
+            if (name.startsWith(".")) continue;
+            if (f.isDirectory()) n += countVideos(f, depth + 1);
+            else if (isVideo(name)) n++;
+        }
         return n;
     }
 
@@ -1517,7 +1565,10 @@ public class MainActivity extends Activity {
                                 mergeLibrary(inChannel);
                             }
                         }
-                        if (newCount > 0) showSticker(t("new_clips", newCount));
+                        if (newCount > 0) {
+                            showSticker(t("new_clips", newCount));
+                            countCache.clear();
+                        }
                         refreshPickerCurrent();
                     }
                 });
