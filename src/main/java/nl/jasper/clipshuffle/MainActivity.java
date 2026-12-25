@@ -165,6 +165,7 @@ public class MainActivity extends Activity {
         tx("allfiles", "Zet PDLC aan bij 'Toegang tot alle bestanden'\nen druk daarna op TERUG.",
                 "Turn on PDLC under 'All files access'\nthen press BACK.",
                 "Activa PDLC en 'Acceso a todos los archivos'\ny pulsa ATRÁS.");
+        tx("next", "HIERNA", "NEXT", "A CONTINUACIÓN");
         tx("language", "◆ TAAL: NEDERLANDS   (OK = WISSELEN)", "◆ LANGUAGE: ENGLISH   (OK = CHANGE)", "◆ IDIOMA: ESPAÑOL   (OK = CAMBIAR)");
     }
 
@@ -189,7 +190,7 @@ public class MainActivity extends Activity {
         lang = (lang + 1) % 3;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(PREF_LANG, lang).apply();
         pickerSub.setText(t("subtitle"));
-        pickerTitle.setText("> " + prettyPath(pickerDir));
+        pickerTitle.setText("PLAY, DANCE, LISTEN, CHILL");
         refreshPickerRoot();
     }
 
@@ -576,6 +577,78 @@ public class MainActivity extends Activity {
                 Gravity.BOTTOM | Gravity.START);
         ilp.setMargins(dp(48), 0, dp(48), dp(40));
         root.addView(info, ilp);
+        info.setVisibility(View.GONE); // vervangen door de titelbalk hieronder
+
+        lowerThird = new LinearLayout(this);
+        lowerThird.setOrientation(LinearLayout.VERTICAL);
+        lowerThird.setRotation(-1.5f);
+        lowerThird.setVisibility(View.INVISIBLE);
+        lowerThird.setClipChildren(false);
+        lowerThird.setClipToPadding(false);
+
+        ltArtist = new TextView(this);
+        ltArtist.setTypeface(block);
+        ltArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+        ltArtist.setTextColor(G_INK);
+        ltArtist.setAllCaps(true);
+        ltArtist.setSingleLine(true);
+        ltArtist.setEllipsize(TextUtils.TruncateAt.END);
+        ltArtist.setMaxWidth(dp(720));
+        ltArtist.setBackground(card(G_YELLOW, G_CYAN, 6));
+        ltArtist.setPadding(dp(20), dp(8), dp(28), dp(14));
+        lowerThird.addView(ltArtist, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        ltSong = new TextView(this);
+        ltSong.setTypeface(block);
+        ltSong.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
+        ltSong.setTextColor(G_INK);
+        ltSong.setSingleLine(true);
+        ltSong.setEllipsize(TextUtils.TruncateAt.END);
+        ltSong.setMaxWidth(dp(680));
+        ltSong.setBackground(card(Color.WHITE, G_INK, 4));
+        ltSong.setPadding(dp(18), dp(6), dp(24), dp(11));
+        LinearLayout.LayoutParams songLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        songLp.setMargins(dp(28), dp(2), 0, 0);
+        lowerThird.addView(ltSong, songLp);
+
+        ltChannel = new TextView(this);
+        ltChannel.setTypeface(block);
+        ltChannel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        ltChannel.setTextColor(Color.WHITE);
+        android.graphics.drawable.GradientDrawable chBg = new android.graphics.drawable.GradientDrawable();
+        chBg.setColor(G_INK);
+        chBg.setCornerRadius(dp(5));
+        ltChannel.setBackground(chBg);
+        ltChannel.setPadding(dp(12), dp(4), dp(12), dp(6));
+        LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        chLp.setMargins(dp(10), dp(4), 0, 0);
+        lowerThird.addView(ltChannel, chLp);
+
+        FrameLayout.LayoutParams ltLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.START);
+        ltLp.setMargins(dp(64), 0, dp(200), dp(56));
+        root.addView(lowerThird, ltLp);
+
+        upNext = new TextView(this);
+        upNext.setTypeface(block);
+        upNext.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        upNext.setTextColor(G_INK);
+        upNext.setSingleLine(true);
+        upNext.setEllipsize(TextUtils.TruncateAt.END);
+        upNext.setMaxWidth(dp(440));
+        upNext.setBackground(card(Color.WHITE, G_INK, 4));
+        upNext.setPadding(dp(16), dp(6), dp(22), dp(11));
+        upNext.setRotation(1.5f);
+        upNext.setVisibility(View.GONE);
+        FrameLayout.LayoutParams unLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        unLp.setMargins(0, 0, dp(48), dp(60));
+        root.addView(upNext, unLp);
 
         status = new TextView(this);
         status.setTypeface(block);
@@ -827,27 +900,119 @@ public class MainActivity extends Activity {
 
     // ---------- Titel tijdens afspelen ----------
 
-    private void showInfo(String text, boolean sticky) {
-        ui.removeCallbacks(hideInfo);
-        info.animate().cancel();
-        info.setText(text);
-        info.setAlpha(1f);
-        if (!sticky) ui.postDelayed(hideInfo, 5000);
+    // ---------- Titelbalk in muziekzender-stijl (lower third) ----------
+
+    private LinearLayout lowerThird;
+    private TextView ltArtist, ltSong, ltChannel, upNext;
+    private boolean ltIn = false, introShown = false, outroShown = false;
+
+    private final Runnable hideLowerThird = new Runnable() {
+        @Override
+        public void run() {
+            if (!paused) slideOutLowerThird();
+        }
+    };
+
+    private String channelName() {
+        if (playingGenre != null) return playingGenre.toUpperCase(Locale.ROOT);
+        if (playingFolder != null) return new File(playingFolder).getName().toUpperCase(Locale.ROOT);
+        return "";
     }
 
-    private void showCurrentInfo() {
+    /** Balk laten inschuiven; ms = hoe lang hij blijft staan (0 = blijven tot verder). */
+    private void showLowerThird(long ms) {
         Clip c = current();
-        if (c == null) return;
-        String line2 = (paused ? t("paused") + "  ·  " : "")
-                + (playingGenre != null ? playingGenre + "  ·  " : "")
-                + library.size() + " clips";
-        showInfo(c.oneLine() + "\n" + line2, paused);
+        if (c == null || isPickerOpen()) return;
+        ui.removeCallbacks(hideLowerThird);
+        ltArtist.setText(c.artist);
+        if (c.song != null) {
+            ltSong.setText("\u201C" + c.song + "\u201D");
+            ltSong.setVisibility(View.VISIBLE);
+        } else {
+            ltSong.setVisibility(View.GONE);
+        }
+        ltChannel.setText((paused ? "\u258C\u258C " + t("paused").toUpperCase(Locale.ROOT) + "  ·  " : "♫ ")
+                + channelName());
+        if (!ltIn) {
+            ltIn = true;
+            lowerThird.animate().cancel();
+            lowerThird.setAlpha(0f);
+            lowerThird.setVisibility(View.VISIBLE);
+            lowerThird.post(new Runnable() {
+                @Override
+                public void run() {
+                    lowerThird.setTranslationX(-(lowerThird.getWidth() + dp(140)));
+                    lowerThird.setAlpha(1f);
+                    lowerThird.animate().translationX(0f).setDuration(450).start();
+                }
+            });
+        }
+        if (ms > 0) ui.postDelayed(hideLowerThird, ms);
+    }
+
+    private void slideOutLowerThird() {
+        if (!ltIn) return;
+        ltIn = false;
+        lowerThird.animate().cancel();
+        lowerThird.animate().translationX(-(lowerThird.getWidth() + dp(140))).setDuration(400)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!ltIn) lowerThird.setVisibility(View.INVISIBLE);
+                    }
+                }).start();
+    }
+
+    /** Alles van de vorige clip weghalen (nieuwe clip, menu open). */
+    private void resetGraphics() {
+        ui.removeCallbacks(hideLowerThird);
+        lowerThird.animate().cancel();
+        lowerThird.setVisibility(View.INVISIBLE);
+        ltIn = false;
+        upNext.setVisibility(View.GONE);
+        introShown = false;
+        outroShown = false;
+    }
+
+    /** Titel tonen op verzoek (knop, pauze, terug uit het menu). */
+    private void showCurrentInfo() {
+        showLowerThird(paused ? 0 : 6000);
     }
 
     private void hideInfoNow() {
-        ui.removeCallbacks(hideInfo);
-        info.animate().cancel();
-        info.setAlpha(0f);
+        resetGraphics();
+    }
+
+    /** Elke halve seconde: titelbalk bij begin en einde, en "NEXT" in de laatste 15 seconden. */
+    private void tickLowerThird() {
+        if (current() == null || isPickerOpen() || paused) return;
+        if (player.getPlaybackState() != Player.STATE_READY) return;
+        long t = player.getCurrentPosition();
+        long len = player.getDuration();
+        if (!introShown && t >= 1500) {
+            introShown = true;
+            showLowerThird(7000);
+        }
+        if (len > 0) {
+            long left = len - t;
+            if (!outroShown && len > 45000 && left <= 14000) {
+                outroShown = true;
+                showLowerThird(7000);
+            }
+            if (len > 25000 && left <= 15000 && left > 400) {
+                if (upNext.getVisibility() != View.VISIBLE) {
+                    Clip n = peekNext();
+                    if (n != null) {
+                        upNext.setText(t("next") + " \u25B6  " + n.oneLine());
+                        upNext.setAlpha(0f);
+                        upNext.setVisibility(View.VISIBLE);
+                        upNext.animate().alpha(1f).setDuration(400).start();
+                    }
+                }
+            } else if (upNext.getVisibility() == View.VISIBLE) {
+                upNext.setVisibility(View.GONE);
+            }
+        }
     }
 
     private int hintTicks = 0;
@@ -867,6 +1032,7 @@ public class MainActivity extends Activity {
             updateIndexScreen();
             return;
         }
+        tickLowerThird();
         // klok van de TV op het startscherm, met knipperende dubbele punt zoals een videorecorder
         if (isPickerOpen()) {
             clockBlink = !clockBlink;
@@ -1003,12 +1169,13 @@ public class MainActivity extends Activity {
             }
         }
 
-        pickerTitle.setText("> " + prettyPath(dir));
+        pickerTitle.setText("PLAY, DANCE, LISTEN, CHILL");
         if (dir == null) {
             pickerHint.setText(rootHint(entries.isEmpty()));
         } else {
             int total = countUnder(dir.getAbsolutePath());
-            pickerHint.setText(total >= 0 ? t("folder_hint_total", total) : t("folder_hint", videoCount));
+            pickerHint.setText("\u25A1 " + dir.getName().toUpperCase(Locale.ROOT) + "   ·   "
+                    + (total >= 0 ? t("folder_hint_total", total) : t("folder_hint", videoCount)));
         }
 
         pickerSelected = 0;
@@ -1813,7 +1980,7 @@ public class MainActivity extends Activity {
         player.prepare();
         if (startAt > 0) player.seekTo(startAt);
         player.setPlayWhenReady(!paused && !isPickerOpen());
-        showCurrentInfo();
+        resetGraphics();
     }
 
     private void togglePause() {
