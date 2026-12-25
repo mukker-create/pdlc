@@ -144,6 +144,11 @@ public class MainActivity extends Activity {
         tx("exit", "UIT", "EXIT", "SALIR");
         tx("tuning", "ZENDER AFSTEMMEN…", "TUNING IN…", "SINTONIZANDO…");
         tx("tuning_n", "ZENDER AFSTEMMEN…\n%d CLIPS GEVONDEN", "TUNING IN…\n%d CLIPS FOUND", "SINTONIZANDO…\n%d CLIPS ENCONTRADOS");
+        tx("idx_title_check", "NIEUWE VIDEO'S INDEXEREN", "INDEXING NEW VIDEOS", "INDEXANDO VÍDEOS NUEVOS");
+        tx("idx_note_check", "Even geduld: PDLC zoekt naar clips die erbij zijn gekomen.",
+                "One moment: PDLC is looking for clips that were added.",
+                "Un momento: PDLC busca los clips que se han añadido.");
+        tx("checking_n", "CLIPS CONTROLEREN… %d   ", "CHECKING CLIPS… %d   ", "COMPROBANDO CLIPS… %d   ");
         tx("idx_title", "EERSTE KEER: VIDEO'S INDEXEREN", "FIRST TIME: INDEXING VIDEOS", "PRIMERA VEZ: INDEXANDO VÍDEOS");
         tx("idx_count", "%d CLIPS GEVONDEN", "%d CLIPS FOUND", "%d CLIPS ENCONTRADOS");
         tx("idx_note", "Dit gebeurt alleen de eerste keer. Daarna start PDLC direct.",
@@ -788,7 +793,13 @@ public class MainActivity extends Activity {
         info.setAlpha(0f);
     }
 
+    private int hintTicks = 0;
+
     private void onTick() {
+        if (preloadRunning && isPickerOpen() && pickerDir == null && ++hintTicks >= 2) {
+            hintTicks = 0;
+            pickerHint.setText(rootHint(pickerAdapter.isEmpty()));
+        }
         if (++refreshTickCount >= 120) { // ~1 minuut
             refreshTickCount = 0;
             if (current() != null && System.currentTimeMillis() - lastRefresh > REFRESH_EVERY_MS) {
@@ -976,7 +987,8 @@ public class MainActivity extends Activity {
     private String rootHint(boolean empty) {
         if (empty) return t("no_storage");
         String base = t("root_hint") + (pickerFromPlayback ? t("continue") : t("exit"));
-        if (refreshing) base = t("checking") + base;
+        if (preloadRunning) base = t("checking_n", scanCount) + base;
+        else if (refreshing) base = t("checking") + base;
         return base;
     }
 
@@ -1002,7 +1014,7 @@ public class MainActivity extends Activity {
         sticker.setText(text);
         sticker.setAlpha(1f);
         sticker.setVisibility(View.VISIBLE);
-        ui.postDelayed(hideSticker, 4000);
+        ui.postDelayed(hideSticker, 6000);
     }
 
     /** Lijst opnieuw opbouwen zonder de selectie kwijt te raken. */
@@ -1084,6 +1096,12 @@ public class MainActivity extends Activity {
         player.stop();
         playingFolder = dir.getAbsolutePath();
         playingGenre = null;
+        if (preloadRunning && dir.getAbsolutePath().equals(preloadPath)) {
+            startAfterPreload = true;
+            liveStarted = false;
+            showIndexScreen(false);
+            return;
+        }
         scan(dir, true);
     }
 
@@ -1110,6 +1128,17 @@ public class MainActivity extends Activity {
             if (r != null) try { r.close(); } catch (IOException ignored) { }
         }
         return list;
+    }
+
+    /** Aantal clips dat niet in de opgeslagen lijst van de vorige keer stond (0 als er nog geen lijst was). */
+    private int countNewSinceCache(File dir, List<Clip> all) {
+        List<Clip> old = loadClipCache(dir);
+        if (old.isEmpty()) return 0;
+        Set<String> oldPaths = new HashSet<>();
+        for (Clip c : old) oldPaths.add(c.path);
+        int n = 0;
+        for (Clip c : all) if (!oldPaths.contains(c.path)) n++;
+        return n;
     }
 
     private void saveClipCache(File dir, List<Clip> clips) {
@@ -1246,8 +1275,11 @@ public class MainActivity extends Activity {
             }
         }
         final boolean fromCache = liveStarted;
-        final int knownBefore = fromCache ? library.size() : 0;
         if (fromCache) setRefreshing(true);
+        if (!play) {
+            preloadRunning = true;
+            preloadPath = dir.getAbsolutePath();
+        }
         Runnable work = new Runnable() {
             @Override
             public void run() {
@@ -1256,20 +1288,23 @@ public class MainActivity extends Activity {
                 synchronized (found) {
                     all = new ArrayList<>(found);
                 }
+                final int newCount = token == scanToken ? countNewSinceCache(dir, all) : 0;
                 if (token == scanToken) saveClipCache(dir, all);
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
                         setRefreshing(false);
                         if (token != scanToken) return;
+                        boolean wasPreload = preloadRunning;
+                        preloadRunning = false;
                         scanning = false;
                         hideIndexScreen();
-                        if (fromCache && all.size() > knownBefore) {
-                            showSticker(t("new_clips", all.size() - knownBefore));
-                        }
+                        if (newCount > 0) showSticker(t("new_clips", newCount));
                         folderClips = new ArrayList<>(all);
                         folderClipsPath = dir.getAbsolutePath();
-                        if (play) {
+                        boolean startNowAfterPreload = wasPreload && startAfterPreload;
+                        startAfterPreload = false;
+                        if (play || startNowAfterPreload) {
                             if (liveStarted) {
                                 if (playingGenre == null) mergeLibrary(all);
                                 if (library.isEmpty()) onScanned(all);
@@ -1277,6 +1312,7 @@ public class MainActivity extends Activity {
                                 onScanned(all);
                             }
                         } else {
+                            if (wasPreload && liveStarted && playingGenre == null) mergeLibrary(all);
                             refreshPickerRoot();
                         }
                     }
@@ -1364,16 +1400,15 @@ public class MainActivity extends Activity {
                 synchronized (found) {
                     all = new ArrayList<>(found);
                 }
+                final int newCount = countNewSinceCache(dir, all);
                 saveClipCache(dir, all);
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
                         setRefreshing(false);
                         if (token != scanToken) return;
-                        int before = countKnown(dir.getAbsolutePath());
                         folderClips = new ArrayList<>(all);
                         folderClipsPath = dir.getAbsolutePath();
-                        int added = Math.max(0, all.size() - before);
                         if (current() != null && dir.getAbsolutePath().equals(playingFolder)) {
                             if (playingGenre == null) {
                                 mergeLibrary(all);
@@ -1385,7 +1420,7 @@ public class MainActivity extends Activity {
                                 mergeLibrary(inChannel);
                             }
                         }
-                        if (added > 0 && before > 0) showSticker(t("new_clips", added));
+                        if (newCount > 0) showSticker(t("new_clips", newCount));
                         refreshPickerRoot();
                     }
                 });
@@ -1394,11 +1429,6 @@ public class MainActivity extends Activity {
     }
 
 
-    /** Aantal clips dat we al kenden van deze map (voor de melding "+12 nieuwe clips"). */
-    private int countKnown(String path) {
-        if (path.equals(folderClipsPath)) return folderClips.size();
-        return 0;
-    }
 
     /** USB-stick of harde schijf aangesloten/verwijderd: lijsten bijwerken. */
     private final android.content.BroadcastReceiver mediaReceiver = new android.content.BroadcastReceiver() {
@@ -1431,6 +1461,8 @@ public class MainActivity extends Activity {
     private void cancelIndexing() {
         scanToken++;
         scanning = false;
+        preloadRunning = false;
+        startAfterPreload = false;
         hideIndexScreen();
         openPicker(null, false);
     }
@@ -1440,11 +1472,15 @@ public class MainActivity extends Activity {
     }
 
     private void showIndexScreen() {
+        showIndexScreen(true);
+    }
+
+    private void showIndexScreen(boolean firstTime) {
         hideStatus();
-        idxTitle.setText(t("idx_title"));
-        idxNote.setText(t("idx_note"));
+        idxTitle.setText(t(firstTime ? "idx_title" : "idx_title_check"));
+        idxNote.setText(t(firstTime ? "idx_note" : "idx_note_check"));
         idxHint.setText(t("idx_hint"));
-        idxCount.setText(t("idx_count", 0));
+        idxCount.setText(t("idx_count", scanCount));
         idxFolder.setText("");
         indexScreen.setVisibility(View.VISIBLE);
         indexScreen.requestFocus();
@@ -1469,6 +1505,9 @@ public class MainActivity extends Activity {
     }
 
     private boolean liveStarted = false;
+    private boolean preloadRunning = false;   // stille controle bij het opstarten
+    private String preloadPath = null;
+    private boolean startAfterPreload = false;
 
     // Laadscherm voor de eerste indexering
     private LinearLayout indexScreen;
