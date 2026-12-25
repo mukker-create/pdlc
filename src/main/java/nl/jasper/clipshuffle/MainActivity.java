@@ -28,6 +28,8 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -42,6 +44,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -165,6 +170,16 @@ public class MainActivity extends Activity {
         tx("allfiles", "Zet PDLC aan bij 'Toegang tot alle bestanden'\nen druk daarna op TERUG.",
                 "Turn on PDLC under 'All files access'\nthen press BACK.",
                 "Activa PDLC en 'Acceso a todos los archivos'\ny pulsa ATRÁS.");
+        tx("f_header", "Wist je dat?", "Did you know?", "¿Sabías que…?");
+        tx("f_released_album", "Uitgebracht in %1$s, van het album \u201C%2$s\u201D.", "Released in %1$s, from the album \u201C%2$s\u201D.", "Publicada en %1$s, del álbum \u201C%2$s\u201D.");
+        tx("f_released", "Uitgebracht in %1$s.", "Released in %1$s.", "Publicada en %1$s.");
+        tx("f_album", "Van het album \u201C%1$s\u201D.", "From the album \u201C%1$s\u201D.", "Del álbum \u201C%1$s\u201D.");
+        tx("f_written", "Geschreven door %1$s.", "Written by %1$s.", "Escrita por %1$s.");
+        tx("f_from_since", "%1$s komt uit %2$s en begon in %3$s.", "%1$s is from %2$s and started in %3$s.", "%1$s es de %2$s y empezó en %3$s.");
+        tx("f_from", "%1$s komt uit %2$s.", "%1$s is from %2$s.", "%1$s es de %2$s.");
+        tx("f_since", "%1$s begon in %2$s.", "%1$s started in %2$s.", "%1$s empezó en %2$s.");
+        tx("f_born", "%1$s werd geboren in %2$s.", "%1$s was born in %2$s.", "%1$s nació en %2$s.");
+        tx("f_country", "Afkomstig uit %1$s.", "Comes from %1$s.", "Procede de %1$s.");
         tx("next", "HIERNA", "NEXT", "A CONTINUACIÓN");
         tx("language", "◆ TAAL: NEDERLANDS   (OK = WISSELEN)", "◆ LANGUAGE: ENGLISH   (OK = CHANGE)", "◆ IDIOMA: ESPAÑOL   (OK = CAMBIAR)");
     }
@@ -650,6 +665,32 @@ public class MainActivity extends Activity {
         unLp.setMargins(0, 0, dp(48), dp(60));
         root.addView(upNext, unLp);
 
+        factCard = new LinearLayout(this);
+        factCard.setOrientation(LinearLayout.VERTICAL);
+        factCard.setBackground(card(G_YELLOW, G_INK, 5));
+        factCard.setPadding(dp(18), dp(10), dp(24), dp(16));
+        factCard.setRotation(2f);
+        factCard.setVisibility(View.GONE);
+        factHeader = new TextView(this);
+        factHeader.setTypeface(marker);
+        factHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        factHeader.setTextColor(G_RED);
+        factCard.addView(factHeader);
+        factBody = new TextView(this);
+        factBody.setTypeface(block);
+        factBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        factBody.setTextColor(G_INK);
+        factBody.setMaxWidth(dp(460));
+        factBody.setMaxLines(3);
+        factBody.setEllipsize(TextUtils.TruncateAt.END);
+        factBody.setLineSpacing(dp(2), 1f);
+        factCard.addView(factBody);
+        FrameLayout.LayoutParams fcLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        fcLp.setMargins(0, dp(40), dp(56), 0);
+        root.addView(factCard, fcLp);
+
         status = new TextView(this);
         status.setTypeface(block);
         status.setTextColor(G_INK);
@@ -900,6 +941,291 @@ public class MainActivity extends Activity {
 
     // ---------- Titel tijdens afspelen ----------
 
+    // ---------- "Wist je dat?" — één weetje per clip, live van Wikidata/Wikipedia ----------
+    // Niets wordt opgeslagen: alleen een kleine lijst in het geheugen zolang de app draait.
+
+    private LinearLayout factCard;
+    private TextView factHeader, factBody;
+    private boolean factShown = false;
+    private final java.util.concurrent.ExecutorService factExec = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final Map<String, String> factMem = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<String, String>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, String> e) {
+                    return size() > 150;
+                }
+            });
+    private final Set<String> factBusy = java.util.Collections.synchronizedSet(new HashSet<String>());
+
+    private final Runnable hideFact = new Runnable() {
+        @Override
+        public void run() {
+            factCard.animate().alpha(0f).scaleX(0.9f).scaleY(0.9f).setDuration(300)
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            factCard.setVisibility(View.GONE);
+                        }
+                    }).start();
+        }
+    };
+
+    private String factKey(Clip c) {
+        return lang + "|" + c.artist.toLowerCase(Locale.ROOT) + "|" + (c.song == null ? "" : c.song.toLowerCase(Locale.ROOT));
+    }
+
+    /** Weetje op de achtergrond ophalen (als het nog niet in het geheugen staat). */
+    private void requestFact(final Clip c) {
+        if (c == null) return;
+        final String key = factKey(c);
+        if (factMem.containsKey(key) || factBusy.contains(key)) return;
+        factBusy.add(key);
+        final int l = lang;
+        factExec.execute(new Runnable() {
+            @Override
+            public void run() {
+                String fact = "";
+                try {
+                    fact = buildFact(c.artist, c.song, l);
+                } catch (Throwable ignored) {
+                }
+                factMem.put(key, fact == null ? "" : fact);
+                factBusy.remove(key);
+            }
+        });
+    }
+
+    private void showFact(String text) {
+        ui.removeCallbacks(hideFact);
+        factHeader.setText(t("f_header"));
+        factBody.setText(text);
+        factCard.animate().cancel();
+        factCard.setAlpha(0f);
+        factCard.setScaleX(0.6f);
+        factCard.setScaleY(0.6f);
+        factCard.setVisibility(View.VISIBLE);
+        factCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(350)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(2f)).start();
+        ui.postDelayed(hideFact, 9000);
+    }
+
+    // --- Wikidata / Wikipedia ---
+
+    private static final String[] LANGS = {"nl", "en", "es"};
+
+    private static JSONObject getJson(String url) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setRequestProperty("User-Agent", "PDLC/1.0 (Android TV music video player; personal use)");
+        c.setRequestProperty("Accept", "application/json");
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(10000);
+        try {
+            if (c.getResponseCode() != 200) return null;
+            BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line);
+            r.close();
+            return new JSONObject(sb.toString());
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static String enc(String v) throws Exception {
+        return URLEncoder.encode(v, "UTF-8");
+    }
+
+    private static String norm(String v) {
+        String n = v.toLowerCase(Locale.ROOT).replaceAll("^the\\s+", "");
+        return n.replaceAll("[^\\p{L}\\p{Nd}]", "");
+    }
+
+    /** Zoekt een Wikidata-item; accept bepaalt welke beschrijving past. */
+    private static String searchEntity(String query, String mustContain, String[] anyOf) throws Exception {
+        JSONObject o = getJson("https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&type=item&limit=10&language=en&search=" + enc(query));
+        if (o == null) return null;
+        JSONArray res = o.optJSONArray("search");
+        if (res == null) return null;
+        for (int i = 0; i < res.length(); i++) {
+            JSONObject r = res.getJSONObject(i);
+            String d = r.optString("description", "").toLowerCase(Locale.ROOT);
+            if (mustContain != null && !norm(d).contains(mustContain)) continue;
+            if (anyOf != null) {
+                boolean ok = false;
+                for (String k : anyOf) if (d.contains(k)) { ok = true; break; }
+                if (!ok) continue;
+            }
+            return r.optString("id", null);
+        }
+        return null;
+    }
+
+    private static JSONObject entity(String id) throws Exception {
+        JSONObject o = getJson("https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=claims|sitelinks&ids=" + id);
+        if (o == null) return null;
+        JSONObject ents = o.optJSONObject("entities");
+        return ents == null ? null : ents.optJSONObject(id);
+    }
+
+    private static JSONArray claims(JSONObject ent, String prop) {
+        JSONObject cl = ent.optJSONObject("claims");
+        return cl == null ? null : cl.optJSONArray(prop);
+    }
+
+    private static String claimYear(JSONObject ent, String prop) {
+        JSONArray a = claims(ent, prop);
+        if (a == null || a.length() == 0) return null;
+        try {
+            String time = a.getJSONObject(0).getJSONObject("mainsnak").getJSONObject("datavalue")
+                    .getJSONObject("value").getString("time");
+            return time.substring(1, 5);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static List<String> claimIds(JSONObject ent, String prop, int max) {
+        List<String> ids = new ArrayList<>();
+        JSONArray a = claims(ent, prop);
+        if (a == null) return ids;
+        for (int i = 0; i < a.length() && ids.size() < max; i++) {
+            try {
+                ids.add(a.getJSONObject(i).getJSONObject("mainsnak").getJSONObject("datavalue")
+                        .getJSONObject("value").getString("id"));
+            } catch (Exception ignored) {
+            }
+        }
+        return ids;
+    }
+
+    /** Namen van Wikidata-items in de gekozen taal (met Engels als reserve). */
+    private static Map<String, String> labels(List<String> ids, String lang) throws Exception {
+        Map<String, String> out = new HashMap<>();
+        if (ids.isEmpty()) return out;
+        StringBuilder sb = new StringBuilder();
+        for (String id : ids) {
+            if (sb.length() > 0) sb.append('|');
+            sb.append(id);
+        }
+        JSONObject o = getJson("https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=labels&languages="
+                + lang + "|en&ids=" + sb);
+        if (o == null) return out;
+        JSONObject ents = o.optJSONObject("entities");
+        if (ents == null) return out;
+        for (String id : ids) {
+            JSONObject e = ents.optJSONObject(id);
+            if (e == null) continue;
+            JSONObject lb = e.optJSONObject("labels");
+            if (lb == null) continue;
+            JSONObject v = lb.optJSONObject(lang);
+            if (v == null) v = lb.optJSONObject("en");
+            if (v != null) out.put(id, v.optString("value"));
+        }
+        return out;
+    }
+
+    /** Eerste zin van het Wikipedia-artikel, alleen als die kort is. */
+    private static String wikiSentence(JSONObject ent, String lang) {
+        try {
+            JSONObject sl = ent.optJSONObject("sitelinks");
+            if (sl == null) return null;
+            JSONObject link = sl.optJSONObject(lang + "wiki");
+            String l = lang;
+            if (link == null) {
+                link = sl.optJSONObject("enwiki");
+                l = "en";
+            }
+            if (link == null) return null;
+            String title = link.getString("title").replace(' ', '_');
+            JSONObject sum = getJson("https://" + l + ".wikipedia.org/api/rest_v1/page/summary/" + enc(title).replace("+", "%20"));
+            if (sum == null) return null;
+            String ex = sum.optString("extract", "");
+            int dot = ex.indexOf(". ");
+            String first = dot > 0 ? ex.substring(0, dot + 1) : ex;
+            first = first.replaceAll("\\s*\\([^)]*\\)", "").trim(); // haakjes met uitspraak/data weg
+            return first.length() > 20 && first.length() <= 150 ? first : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String fmt(int l, String key, Object... args) {
+        String[] v = TEXT.get(key);
+        return String.format(Locale.ROOT, v == null ? key : v[l], args);
+    }
+
+    /** Stelt één kort weetje samen (max. 2 regels). Leeg als er niets bruikbaars is. */
+    private String buildFact(String artist, String song, int l) throws Exception {
+        String wl = LANGS[l];
+        String artistNorm = norm(artist);
+        List<String> lines = new ArrayList<>();
+        JSONObject songEnt = null;
+
+        // 1. Het nummer zelf
+        if (song != null && artistNorm.length() > 1) {
+            String id = searchEntity(song, artistNorm, null);
+            if (id == null) id = searchEntity(song + " " + artist, artistNorm, null);
+            if (id != null) songEnt = entity(id);
+        }
+        if (songEnt != null) {
+            String year = claimYear(songEnt, "P577");
+            List<String> album = claimIds(songEnt, "P361", 1);
+            List<String> writers = claimIds(songEnt, "P86", 2);
+            if (writers.isEmpty()) writers = claimIds(songEnt, "P676", 2);
+            List<String> all = new ArrayList<>(album);
+            all.addAll(writers);
+            Map<String, String> names = labels(all, wl);
+            String albumName = album.isEmpty() ? null : names.get(album.get(0));
+            if (albumName != null && norm(albumName).equals(norm(song))) albumName = null; // album = single zelf
+            if (year != null && albumName != null) lines.add(fmt(l, "f_released_album", year, albumName));
+            else if (year != null) lines.add(fmt(l, "f_released", year));
+            else if (albumName != null) lines.add(fmt(l, "f_album", albumName));
+            List<String> wn = new ArrayList<>();
+            for (String w : writers) if (names.get(w) != null) wn.add(names.get(w));
+            if (!wn.isEmpty()) lines.add(fmt(l, "f_written", TextUtils.join(" & ", wn)));
+        }
+
+        // 2. Anders: de artiest
+        JSONObject artEnt = null;
+        if (lines.isEmpty()) {
+            String id = searchEntity(artist, null, new String[]{"band", "group", "singer", "musician", "rapper",
+                    "duo", "trio", "dj", "songwriter", "vocalist", "artist", "composer", "producer"});
+            if (id != null) artEnt = entity(id);
+            if (artEnt != null) {
+                boolean person = claims(artEnt, "P569") != null;
+                String year = person ? claimYear(artEnt, "P569") : claimYear(artEnt, "P571");
+                if (year == null) year = claimYear(artEnt, "P2031");
+                List<String> country = claimIds(artEnt, person ? "P27" : "P495", 1);
+                if (country.isEmpty() && !person) country = claimIds(artEnt, "P17", 1);
+                String countryName = country.isEmpty() ? null : labels(country, wl).get(country.get(0));
+                if (person && year != null) {
+                    lines.add(fmt(l, "f_born", artist, year));
+                    if (countryName != null) lines.add(fmt(l, "f_country", countryName));
+                } else if (countryName != null && year != null) {
+                    lines.add(fmt(l, "f_from_since", artist, countryName, year));
+                } else if (countryName != null) {
+                    lines.add(fmt(l, "f_from", artist, countryName));
+                } else if (year != null) {
+                    lines.add(fmt(l, "f_since", artist, year));
+                }
+            }
+        }
+
+        // 3. Anders: één kort zinnetje van Wikipedia
+        if (lines.isEmpty()) {
+            JSONObject src = songEnt != null ? songEnt : artEnt;
+            if (src != null) {
+                String w = wikiSentence(src, wl);
+                if (w != null) lines.add(w);
+            }
+        }
+
+        if (lines.isEmpty()) return "";
+        if (lines.size() > 2) lines = lines.subList(0, 2);
+        return TextUtils.join("\n", lines);
+    }
+
     // ---------- Titelbalk in muziekzender-stijl (lower third) ----------
 
     private LinearLayout lowerThird;
@@ -972,6 +1298,10 @@ public class MainActivity extends Activity {
         upNext.setVisibility(View.GONE);
         introShown = false;
         outroShown = false;
+        ui.removeCallbacks(hideFact);
+        factCard.animate().cancel();
+        factCard.setVisibility(View.GONE);
+        factShown = false;
     }
 
     /** Titel tonen op verzoek (knop, pauze, terug uit het menu). */
@@ -992,6 +1322,14 @@ public class MainActivity extends Activity {
         if (!introShown && t >= 1500) {
             introShown = true;
             showLowerThird(7000);
+        }
+        // Weetje: één keer, halverwege (als het op tijd binnen is: tot 70% van de clip)
+        if (!factShown && len > 30000 && t >= len / 2 && t < len * 7 / 10 && !ltIn) {
+            String f = factMem.get(factKey(current()));
+            if (f != null) {
+                factShown = true;
+                if (!f.isEmpty()) showFact(f);
+            }
         }
         if (len > 0) {
             long left = len - t;
@@ -1981,6 +2319,8 @@ public class MainActivity extends Activity {
         if (startAt > 0) player.seekTo(startAt);
         player.setPlayWhenReady(!paused && !isPickerOpen());
         resetGraphics();
+        requestFact(clip);
+        requestFact(peekNext());
     }
 
     private void togglePause() {
@@ -2142,6 +2482,7 @@ public class MainActivity extends Activity {
         if (leveler != null) {
             try { leveler.release(); } catch (Throwable ignored) { }
         }
+        factExec.shutdownNow();
         player.release();
         super.onDestroy();
     }
