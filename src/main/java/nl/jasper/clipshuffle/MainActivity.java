@@ -134,6 +134,9 @@ public class MainActivity extends Activity {
         tx("folder_hint", "%d CLIPS IN DEZE MAP   ▲▼ KIEZEN   OK OPENEN   ◀ TERUG",
                 "%d CLIPS IN THIS FOLDER   ▲▼ SELECT   OK OPEN   ◀ BACK",
                 "%d CLIPS EN ESTA CARPETA   ▲▼ ELEGIR   OK ABRIR   ◀ ATRÁS");
+        tx("folder_hint_total", "%d CLIPS (MET SUBMAPPEN)   ▲▼ KIEZEN   OK OPENEN   ◀ TERUG",
+                "%d CLIPS (INCL. SUBFOLDERS)   ▲▼ SELECT   OK OPEN   ◀ BACK",
+                "%d CLIPS (CON SUBCARPETAS)   ▲▼ ELEGIR   OK ABRIR   ◀ ATRÁS");
         tx("all", "▶ ALLES: ", "▶ ALL: ", "▶ TODO: ");
         tx("channel", "♫ KANAAL ", "♫ CHANNEL ", "♫ CANAL ");
         tx("no_storage", "GEEN OPSLAG GEVONDEN. SLUIT EEN USB-STICK AAN.",
@@ -381,8 +384,11 @@ public class MainActivity extends Activity {
 
     // ---------- Player ----------
 
+    private android.media.audiofx.DynamicsProcessing leveler;
+
     private void setupPlayer() {
         player = new ExoPlayer.Builder(this).build();
+        setupVolumeLeveler();
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
@@ -405,6 +411,57 @@ public class MainActivity extends Activity {
                 voutCount = 1;
             }
         });
+    }
+
+    /**
+     * Volume gelijktrekken tussen clips met Android's eigen geluidsbewerking (Android 9+):
+     * compressor (harde clips zachter) + versterking (zachte clips harder) + limiter (geen vervorming).
+     */
+    private void setupVolumeLeveler() {
+        if (Build.VERSION.SDK_INT < 28) return;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            int session = am.generateAudioSessionId();
+            player.setAudioSessionId(session);
+
+            android.media.audiofx.DynamicsProcessing.Config cfg =
+                    new android.media.audiofx.DynamicsProcessing.Config.Builder(
+                            android.media.audiofx.DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                            2,          // stereo
+                            false, 0,   // geen pre-EQ
+                            true, 1,    // compressor, 1 band (hele frequentiebereik)
+                            false, 0,   // geen post-EQ
+                            true)       // limiter
+                            .build();
+            android.media.audiofx.DynamicsProcessing.MbcBand comp =
+                    new android.media.audiofx.DynamicsProcessing.MbcBand(
+                            true,       // in gebruik
+                            20000f,     // tot 20 kHz = alles
+                            20f,        // attack (ms)
+                            300f,       // release (ms)
+                            4f,         // ratio
+                            -30f,       // threshold (dB)
+                            6f,         // knee (dB)
+                            -90f,       // noise gate uit
+                            1f,         // geen expander
+                            0f,         // pre-gain
+                            12f);       // post-gain: alles weer omhoog
+            cfg.setMbcBandAllChannelsTo(0, comp);
+            android.media.audiofx.DynamicsProcessing.Limiter lim =
+                    new android.media.audiofx.DynamicsProcessing.Limiter(
+                            true, true, 0,
+                            1f,         // attack (ms)
+                            60f,        // release (ms)
+                            10f,        // ratio
+                            -2f,        // nooit harder dan -2 dB
+                            0f);
+            cfg.setLimiterAllChannelsTo(lim);
+            leveler = new android.media.audiofx.DynamicsProcessing(0, session, cfg);
+            leveler.setEnabled(true);
+        } catch (Throwable ignored) {
+            // TV ondersteunt dit niet: dan gewoon zonder gelijktrekken afspelen
+            leveler = null;
+        }
     }
 
     private boolean loadingShown = false;
@@ -938,7 +995,9 @@ public class MainActivity extends Activity {
                     }
                 });
                 for (File f : folders) {
-                    entries.add(new Entry(E_FOLDER, "□ " + f.getName().toUpperCase(Locale.ROOT), f));
+                    int n = countUnder(f.getAbsolutePath());
+                    String label = "□ " + f.getName().toUpperCase(Locale.ROOT) + (n > 0 ? "  (" + n + ")" : "");
+                    entries.add(new Entry(E_FOLDER, label, f));
                 }
             }
         }
@@ -947,7 +1006,8 @@ public class MainActivity extends Activity {
         if (dir == null) {
             pickerHint.setText(rootHint(entries.isEmpty()));
         } else {
-            pickerHint.setText(t("folder_hint", videoCount));
+            int total = countUnder(dir.getAbsolutePath());
+            pickerHint.setText(total >= 0 ? t("folder_hint_total", total) : t("folder_hint", videoCount));
         }
 
         pickerSelected = 0;
@@ -1044,6 +1104,19 @@ public class MainActivity extends Activity {
         pickerAdapter.notifyDataSetChanged();
         pickerList.setSelection(newSel);
         pickerHint.setText(rootHint(entries.isEmpty()));
+    }
+
+    /**
+     * Aantal clips in deze map inclusief submappen, uit de bekende lijst.
+     * -1 als deze map buiten de geïndexeerde map valt (dan weten we het niet zonder te zoeken).
+     */
+    private int countUnder(String path) {
+        if (folderClipsPath == null) return -1;
+        if (!path.equals(folderClipsPath) && !path.startsWith(folderClipsPath + "/")) return -1;
+        String prefix = path + "/";
+        int n = 0;
+        for (Clip c : folderClips) if (c.path.startsWith(prefix)) n++;
+        return n;
     }
 
     private boolean isRoot(File dir) {
@@ -1824,6 +1897,9 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         scanToken++;
         ui.removeCallbacksAndMessages(null);
+        if (leveler != null) {
+            try { leveler.release(); } catch (Throwable ignored) { }
+        }
         player.release();
         super.onDestroy();
     }
