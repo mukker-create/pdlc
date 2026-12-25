@@ -1077,6 +1077,21 @@ public class MainActivity extends Activity {
         ui.postDelayed(hideSticker, 6000);
     }
 
+    /** Het scherm dat nu open is bijwerken (hoofdscherm of een map), met behoud van de selectie. */
+    private void refreshPickerCurrent() {
+        if (!isPickerOpen()) return;
+        if (pickerDir == null) {
+            refreshPickerRoot();
+            return;
+        }
+        int sel = pickerSelected;
+        openPicker(pickerDir, pickerFromPlayback);
+        int max = pickerAdapter.getCount() - 1;
+        pickerSelected = Math.max(0, Math.min(sel, max));
+        pickerAdapter.notifyDataSetChanged();
+        pickerList.setSelection(pickerSelected);
+    }
+
     /** Lijst opnieuw opbouwen zonder de selectie kwijt te raken. */
     private void refreshPickerRoot() {
         if (!isPickerOpen() || pickerDir != null) return;
@@ -1262,7 +1277,14 @@ public class MainActivity extends Activity {
         String last = getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_LAST, null);
         if (last == null || last.equals(folderClipsPath)) return;
         File dir = new File(last);
-        if (dir.isDirectory()) scan(dir, false);
+        if (!dir.isDirectory()) return;
+        List<Clip> cached = loadClipCache(dir);
+        if (!cached.isEmpty()) {
+            folderClips = cached;
+            folderClipsPath = dir.getAbsolutePath();
+            refreshPickerCurrent();
+        }
+        scan(dir, false);
     }
 
     // ---------- Permissions ----------
@@ -1339,6 +1361,8 @@ public class MainActivity extends Activity {
             List<Clip> cached = loadClipCache(dir);
             if (!cached.isEmpty()) {
                 // Al eerder geïndexeerd: meteen beginnen, nieuwe clips zoeken op de achtergrond
+                folderClips = new ArrayList<>(cached);
+                folderClipsPath = dir.getAbsolutePath();
                 liveStarted = true;
                 onScanned(cached);
             } else {
@@ -1386,7 +1410,7 @@ public class MainActivity extends Activity {
                             }
                         } else {
                             if (wasPreload && liveStarted && playingGenre == null) mergeLibrary(all);
-                            refreshPickerRoot();
+                            refreshPickerCurrent();
                         }
                     }
                 });
@@ -1494,7 +1518,7 @@ public class MainActivity extends Activity {
                             }
                         }
                         if (newCount > 0) showSticker(t("new_clips", newCount));
-                        refreshPickerRoot();
+                        refreshPickerCurrent();
                     }
                 });
             }
