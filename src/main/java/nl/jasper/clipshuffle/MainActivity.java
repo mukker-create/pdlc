@@ -94,11 +94,26 @@ public class MainActivity extends Activity {
     private static final int C_VCR_GREEN = 0xFF39FF14;
 
     // 90s graffiti-stijl (kleuren uit het logo)
-    private static final int G_PAPER = 0xFFFBFAF6;
-    private static final int G_INK = 0xFF111111;
-    private static final int G_YELLOW = 0xFFFFD21F;
-    private static final int G_CYAN = 0xFF1BA3C6;
-    private static final int G_RED = 0xFFE4252F;
+    // Kleuren van de huidige skin (standaard: 90s graffiti). Zie applySkin().
+    private int G_PAPER = 0xFFFBFAF6;
+    private int G_INK = 0xFF111111;
+    private int G_YELLOW = 0xFFFFD21F;     // gemarkeerd kaartje / sticker
+    private int G_CYAN = 0xFF1BA3C6;       // schaduw van gemarkeerd kaartje, kanalen
+    private int G_RED = 0xFFE4252F;        // accenttekst (titels, "ALLES")
+    private int G_CARD = 0xFFFFFFFF;       // gewoon kaartje
+    private int G_TEXT = 0xFF111111;       // tekst op gewoon kaartje
+    private int G_SEL_TEXT = 0xFF111111;   // tekst op gemarkeerd kaartje
+    private int G_HEAD_ON_SEL = 0xFFE4252F;// kopje op gemarkeerd kaartje ("Wist je dat?")
+    private int G_BGTEXT = 0xFF111111;     // tekst direct op de achtergrond
+    private int G_HINT_BG = 0xFF111111;    // zwarte balkjes (onderbalk, klok)
+    private int G_HINT_TEXT = 0xFFFFFFFF;
+    private int G_STROKE = 0xFF111111;     // rand van kaartjes
+    private int G_SHADOW = 0xFF111111;     // schaduw van gewone kaartjes
+    private boolean skinGlow = false;      // neon-gloed op tekst
+    private int skinBg = R.drawable.bg_graffiti;
+    private int skin = 0;                  // 0 = 90s graffiti, 1 = 80s neon synthwave
+    private static final String PREF_SKIN = "skin";
+    private static final String[] SKIN_NAMES = {"90S GRAFFITI", "80S NEON"};
 
     private static final Pattern JUNK = Pattern.compile(
             "\\s*[\\(\\[][^\\)\\]]*(official|video|clip|hd|hq|remaster|lyric|4k|1080|720|480|audio|vevo)[^\\)\\]]*[\\)\\]]",
@@ -181,6 +196,9 @@ public class MainActivity extends Activity {
         tx("f_born", "%1$s werd geboren in %2$s.", "%1$s was born in %2$s.", "%1$s nació en %2$s.");
         tx("f_country", "Afkomstig uit %1$s.", "Comes from %1$s.", "Procede de %1$s.");
         tx("next", "HIERNA", "NEXT", "A CONTINUACIÓN");
+        tx("skin", "◆ SKIN: %s   (OK = WISSELEN)", "◆ SKIN: %s   (OK = CHANGE)", "◆ ESTILO: %s   (OK = CAMBIAR)");
+        tx("settings", "Instellingen", "Settings", "Ajustes");
+        tx("settings_hint", "▲▼ KIEZEN   OK WISSELEN   TERUG = MENU", "▲▼ SELECT   OK CHANGE   BACK = MENU", "▲▼ ELEGIR   OK CAMBIAR   ATRÁS = MENÚ");
         tx("language", "◆ TAAL: NEDERLANDS   (OK = WISSELEN)", "◆ LANGUAGE: ENGLISH   (OK = CHANGE)", "◆ IDIOMA: ESPAÑOL   (OK = CAMBIAR)");
     }
 
@@ -204,9 +222,15 @@ public class MainActivity extends Activity {
     private void nextLanguage() {
         lang = (lang + 1) % 3;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(PREF_LANG, lang).apply();
-        pickerSub.setText(t("subtitle"));
         pickerTitle.setText("PLAY, DANCE, LISTEN, CHILL");
-        refreshPickerRoot();
+        if (settingsMode) {
+            int sel = pickerSelected;
+            pickerSelected = sel;
+            openSettings();
+        } else {
+            pickerSub.setText(t("subtitle"));
+            refreshPickerRoot();
+        }
     }
 
     // ---------- Model ----------
@@ -258,6 +282,8 @@ public class MainActivity extends Activity {
     private static final int E_LAST = 4;
     private static final int E_GENRE = 5;
     private static final int E_LANG = 6;
+    private static final int E_SKIN = 8;
+    private static final int E_SET_BACK = 9;
 
     private static final class Entry {
         final int type;
@@ -368,6 +394,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         loadLanguage();
+        loadPlayCounts();
         heavy = Typeface.create("sans-serif-black", Typeface.ITALIC);
         condensed = Typeface.create("sans-serif-condensed", Typeface.BOLD);
         vcr = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
@@ -382,6 +409,9 @@ public class MainActivity extends Activity {
             block = Typeface.DEFAULT_BOLD;
         }
 
+        skin = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(PREF_SKIN, 0);
+        if (skin < 0 || skin >= SKIN_NAMES.length) skin = 0;
+        applySkin();
         setupPlayer();
         buildLayout();
         hideSystemUi();
@@ -392,6 +422,11 @@ public class MainActivity extends Activity {
             openPicker(null, false);
             preloadLastFolder();
             askAllFilesAccessOnce();
+            SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+            if (sp.getBoolean("reopen_settings", false)) {
+                sp.edit().putBoolean("reopen_settings", false).apply();
+                openSettings();
+            }
         } else {
             showStatus(t("access_short"));
             requestVideoPermission();
@@ -604,7 +639,7 @@ public class MainActivity extends Activity {
         ltArtist = new TextView(this);
         ltArtist.setTypeface(block);
         ltArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
-        ltArtist.setTextColor(G_INK);
+        ltArtist.setTextColor(G_SEL_TEXT);
         ltArtist.setAllCaps(true);
         ltArtist.setSingleLine(true);
         ltArtist.setEllipsize(TextUtils.TruncateAt.END);
@@ -617,11 +652,11 @@ public class MainActivity extends Activity {
         ltSong = new TextView(this);
         ltSong.setTypeface(block);
         ltSong.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
-        ltSong.setTextColor(G_INK);
+        ltSong.setTextColor(G_TEXT);
         ltSong.setSingleLine(true);
         ltSong.setEllipsize(TextUtils.TruncateAt.END);
         ltSong.setMaxWidth(dp(680));
-        ltSong.setBackground(card(Color.WHITE, G_INK, 4));
+        ltSong.setBackground(card(G_CARD, G_SHADOW, 4));
         ltSong.setPadding(dp(18), dp(6), dp(24), dp(11));
         LinearLayout.LayoutParams songLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -631,9 +666,9 @@ public class MainActivity extends Activity {
         ltChannel = new TextView(this);
         ltChannel.setTypeface(block);
         ltChannel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        ltChannel.setTextColor(Color.WHITE);
+        ltChannel.setTextColor(G_HINT_TEXT);
         android.graphics.drawable.GradientDrawable chBg = new android.graphics.drawable.GradientDrawable();
-        chBg.setColor(G_INK);
+        chBg.setColor(G_HINT_BG);
         chBg.setCornerRadius(dp(5));
         ltChannel.setBackground(chBg);
         ltChannel.setPadding(dp(12), dp(4), dp(12), dp(6));
@@ -651,11 +686,11 @@ public class MainActivity extends Activity {
         upNext = new TextView(this);
         upNext.setTypeface(block);
         upNext.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        upNext.setTextColor(G_INK);
+        upNext.setTextColor(G_TEXT);
         upNext.setSingleLine(true);
         upNext.setEllipsize(TextUtils.TruncateAt.END);
         upNext.setMaxWidth(dp(440));
-        upNext.setBackground(card(Color.WHITE, G_INK, 4));
+        upNext.setBackground(card(G_CARD, G_SHADOW, 4));
         upNext.setPadding(dp(16), dp(6), dp(22), dp(11));
         upNext.setRotation(1.5f);
         upNext.setVisibility(View.GONE);
@@ -667,19 +702,19 @@ public class MainActivity extends Activity {
 
         factCard = new LinearLayout(this);
         factCard.setOrientation(LinearLayout.VERTICAL);
-        factCard.setBackground(card(G_YELLOW, G_INK, 5));
+        factCard.setBackground(card(G_YELLOW, G_SHADOW, 5));
         factCard.setPadding(dp(18), dp(10), dp(24), dp(16));
         factCard.setRotation(2f);
         factCard.setVisibility(View.GONE);
         factHeader = new TextView(this);
         factHeader.setTypeface(marker);
         factHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        factHeader.setTextColor(G_RED);
+        factHeader.setTextColor(G_HEAD_ON_SEL);
         factCard.addView(factHeader);
         factBody = new TextView(this);
         factBody.setTypeface(block);
         factBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        factBody.setTextColor(G_INK);
+        factBody.setTextColor(G_SEL_TEXT);
         factBody.setMaxWidth(dp(460));
         factBody.setMaxLines(3);
         factBody.setEllipsize(TextUtils.TruncateAt.END);
@@ -693,10 +728,10 @@ public class MainActivity extends Activity {
 
         status = new TextView(this);
         status.setTypeface(block);
-        status.setTextColor(G_INK);
+        status.setTextColor(G_SEL_TEXT);
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         status.setGravity(Gravity.CENTER);
-        status.setBackground(card(G_YELLOW, G_INK, 6));
+        status.setBackground(card(G_YELLOW, G_SHADOW, 6));
         status.setPadding(dp(48), dp(28), dp(54), dp(34));
         status.setRotation(-1.5f);
         status.setVisibility(View.GONE);
@@ -709,8 +744,8 @@ public class MainActivity extends Activity {
         sticker = new TextView(this);
         sticker.setTypeface(block);
         sticker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        sticker.setTextColor(G_INK);
-        sticker.setBackground(card(G_YELLOW, G_INK, 4));
+        sticker.setTextColor(G_SEL_TEXT);
+        sticker.setBackground(card(G_YELLOW, G_SHADOW, 4));
         sticker.setPadding(dp(18), dp(8), dp(22), dp(12));
         sticker.setRotation(2f);
         sticker.setVisibility(View.GONE);
@@ -722,6 +757,51 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
+    /** Neon-gloed op tekst (alleen in de neon-skin). color 0 = geen gloed. */
+    private void glow(TextView tv, int color) {
+        if (skinGlow && color != 0) tv.setShadowLayer(dp(7), 0, 0, color);
+        else tv.setShadowLayer(0, 0, 0, 0);
+    }
+
+    /** Kleuren, lettertypes en achtergrond van de gekozen skin. */
+    private void applySkin() {
+        if (skin == 1) { // 80s neon synthwave
+            G_PAPER = 0xFF1A0933;
+            G_INK = 0xFF14062B;
+            G_YELLOW = 0xFFFF2E97;      // neonroze
+            G_CYAN = 0xFF00F0FF;        // neoncyaan
+            G_RED = 0xFFFFB347;         // zonsondergang-oranje
+            G_CARD = 0xCC1B0B3A;        // doorschijnend paars
+            G_TEXT = 0xFFEDE7FF;
+            G_SEL_TEXT = 0xFF14062B;
+            G_HEAD_ON_SEL = 0xFF14062B;
+            G_BGTEXT = 0xFF00F0FF;
+            G_HINT_BG = 0xE0100520;
+            G_HINT_TEXT = 0xFF00F0FF;
+            G_STROKE = 0xFFFF2E97;
+            G_SHADOW = 0xFF5A1E8C;
+            skinGlow = true;
+            skinBg = R.drawable.bg_synthwave;
+            try {
+                marker = Typeface.createFromAsset(getAssets(), "fonts/mr_dafoe.ttf");
+            } catch (Exception ignored) {
+            }
+            try {
+                block = Typeface.createFromAsset(getAssets(), "fonts/orbitron_black.ttf");
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void nextSkin() {
+        skin = (skin + 1) % SKIN_NAMES.length;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putInt(PREF_SKIN, skin)
+                .putBoolean("reopen_settings", true)
+                .apply();
+        recreate(); // alles opnieuw opbouwen in de nieuwe stijl
+    }
+
     /** Kaartje met dikke zwarte rand en verschoven "schaduw" in 90s-stijl. */
     private android.graphics.drawable.Drawable card(int fill, int shadow, int shadowDp) {
         android.graphics.drawable.GradientDrawable sh = new android.graphics.drawable.GradientDrawable();
@@ -730,7 +810,7 @@ public class MainActivity extends Activity {
         android.graphics.drawable.GradientDrawable main = new android.graphics.drawable.GradientDrawable();
         main.setColor(fill);
         main.setCornerRadius(dp(6));
-        main.setStroke(dp(3), G_INK);
+        main.setStroke(dp(3), G_STROKE);
         android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(
                 new android.graphics.drawable.Drawable[]{sh, main});
         int o = dp(shadowDp);
@@ -750,7 +830,7 @@ public class MainActivity extends Activity {
     private void buildPicker(FrameLayout root) {
         picker = new LinearLayout(this);
         picker.setOrientation(LinearLayout.VERTICAL);
-        picker.setBackgroundResource(R.drawable.bg_graffiti);
+        picker.setBackgroundResource(skinBg);
         picker.setPadding(dp(64), dp(28), dp(96), dp(24));
         picker.setVisibility(View.GONE);
 
@@ -769,9 +849,10 @@ public class MainActivity extends Activity {
         titles.setPadding(dp(24), 0, dp(16), 0);
         pickerSub = gText(marker, 30, G_RED);
         pickerSub.setText(t("subtitle"));
+        glow(pickerSub, G_RED);
         pickerSub.setRotation(-2f);
         titles.addView(pickerSub);
-        pickerTitle = gText(block, 18, G_INK);
+        pickerTitle = gText(block, 18, G_BGTEXT);
         pickerTitle.setSingleLine(true);
         pickerTitle.setEllipsize(TextUtils.TruncateAt.START);
         pickerTitle.setPadding(dp(4), dp(6), 0, 0);
@@ -781,11 +862,42 @@ public class MainActivity extends Activity {
         pickerClock = gText(block, 28, G_YELLOW);
         pickerClock.setText("--:--");
         android.graphics.drawable.GradientDrawable clockBg = new android.graphics.drawable.GradientDrawable();
-        clockBg.setColor(G_INK);
+        clockBg.setColor(G_HINT_BG);
         clockBg.setCornerRadius(dp(8));
         pickerClock.setBackground(clockBg);
         pickerClock.setPadding(dp(16), dp(6), dp(16), dp(8));
         pickerClock.setRotation(3f);
+        glow(pickerClock, G_YELLOW);
+
+        // Instellingenknop rechtsboven (naast de klok)
+        settingsBtn = new TextView(this);
+        settingsBtn.setText("\u2699");
+        settingsBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+        settingsBtn.setGravity(Gravity.CENTER);
+        settingsBtn.setFocusable(true);
+        settingsBtn.setClickable(true);
+        settingsBtn.setPadding(dp(14), dp(2), dp(18), dp(8));
+        styleSettingsBtn(false);
+        settingsBtn.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                styleSettingsBtn(hasFocus);
+                if (hasFocus) {
+                    pickerSelected = -1; // geen geel kaartje in de lijst zolang de knop gekozen is
+                    pickerAdapter.notifyDataSetChanged();
+                }
+            }
+        });
+        settingsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openSettings();
+            }
+        });
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sbLp.setMargins(0, 0, dp(18), 0);
+        header.addView(settingsBtn, sbLp);
         header.addView(pickerClock);
         picker.addView(header);
 
@@ -822,16 +934,26 @@ public class MainActivity extends Activity {
                 boolean sel = position == pickerSelected;
                 boolean action = e != null && (e.type == E_PLAY_HERE || e.type == E_LAST);
                 boolean channel = e != null && e.type == E_GENRE;
-                int fill = sel ? G_YELLOW : Color.WHITE;
-                int shadow = sel ? G_CYAN : G_INK;
+                int fill = sel ? G_YELLOW : G_CARD;
+                int shadow = sel ? G_CYAN : G_SHADOW;
                 tv.setBackground(card(fill, shadow, sel ? 7 : 3));
                 tv.setPadding(dp(18), dp(9), dp(24), dp(13));
-                tv.setTextColor(sel ? G_INK : action ? G_RED : channel ? G_CYAN : G_INK);
+                int tc = sel ? G_SEL_TEXT : action ? G_RED : channel ? G_CYAN : G_TEXT; tv.setTextColor(tc); glow(tv, sel ? 0 : tc);
                 tv.setRotation(sel ? -0.6f : 0f);
                 return wrap;
             }
         };
         pickerList.setAdapter(pickerAdapter);
+        pickerList.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (hasFocus && pickerSelected < 0) {
+                    int pos = pickerList.getSelectedItemPosition();
+                    pickerSelected = pos < 0 ? 0 : pos;
+                    pickerAdapter.notifyDataSetChanged();
+                }
+            }
+        });
         pickerList.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -854,9 +976,9 @@ public class MainActivity extends Activity {
         picker.addView(pickerList, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        pickerHint = gText(block, 13, Color.WHITE);
+        pickerHint = gText(block, 13, G_HINT_TEXT);
         android.graphics.drawable.GradientDrawable hintBg = new android.graphics.drawable.GradientDrawable();
-        hintBg.setColor(G_INK);
+        hintBg.setColor(G_HINT_BG);
         hintBg.setCornerRadius(dp(6));
         pickerHint.setBackground(hintBg);
         pickerHint.setPadding(dp(16), dp(8), dp(16), dp(10));
@@ -873,7 +995,7 @@ public class MainActivity extends Activity {
         indexScreen = new LinearLayout(this);
         indexScreen.setOrientation(LinearLayout.VERTICAL);
         indexScreen.setGravity(Gravity.CENTER);
-        indexScreen.setBackgroundResource(R.drawable.bg_graffiti);
+        indexScreen.setBackgroundResource(skinBg);
         indexScreen.setPadding(dp(64), dp(32), dp(64), dp(32));
         indexScreen.setFocusable(true);
         indexScreen.setVisibility(View.GONE);
@@ -885,28 +1007,29 @@ public class MainActivity extends Activity {
 
         idxTitle = centered(gText(marker, 32, G_RED));
         idxTitle.setRotation(-2f);
+        glow(idxTitle, G_RED);
         idxTitle.setPadding(0, dp(16), 0, dp(8));
         indexScreen.addView(idxTitle);
 
-        idxCount = centered(gText(block, 44, G_INK));
+        idxCount = centered(gText(block, 44, G_BGTEXT));
         indexScreen.addView(idxCount);
 
         idxBar = centered(gText(Typeface.MONOSPACE, 26, G_CYAN));
         idxBar.setPadding(0, dp(8), 0, dp(8));
         indexScreen.addView(idxBar);
 
-        idxFolder = centered(gText(block, 16, G_INK));
+        idxFolder = centered(gText(block, 16, G_BGTEXT));
         idxFolder.setSingleLine(true);
         idxFolder.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         indexScreen.addView(idxFolder);
 
-        idxNote = centered(gText(Typeface.DEFAULT, 16, G_INK));
+        idxNote = centered(gText(Typeface.DEFAULT, 16, G_BGTEXT));
         idxNote.setPadding(0, dp(22), 0, dp(10));
         indexScreen.addView(idxNote);
 
-        idxHint = centered(gText(block, 14, Color.WHITE));
+        idxHint = centered(gText(block, 14, G_HINT_TEXT));
         android.graphics.drawable.GradientDrawable hintBg = new android.graphics.drawable.GradientDrawable();
-        hintBg.setColor(G_INK);
+        hintBg.setColor(G_HINT_BG);
         hintBg.setCornerRadius(dp(6));
         idxHint.setBackground(hintBg);
         idxHint.setPadding(dp(16), dp(8), dp(16), dp(10));
@@ -919,6 +1042,39 @@ public class MainActivity extends Activity {
     private TextView centered(TextView tv) {
         tv.setGravity(Gravity.CENTER);
         return tv;
+    }
+
+    private TextView settingsBtn;
+    private boolean settingsMode = false;
+
+    private void styleSettingsBtn(boolean focused) {
+        settingsBtn.setBackground(card(focused ? G_YELLOW : G_CARD, focused ? G_CYAN : G_SHADOW, focused ? 6 : 3));
+        settingsBtn.setTextColor(focused ? G_SEL_TEXT : G_TEXT);
+        settingsBtn.setRotation(focused ? -4f : 0f);
+    }
+
+    /** Instellingen: taal en skin (en later meer). Gebruikt dezelfde lijst als het menu. */
+    private void openSettings() {
+        settingsMode = true;
+        pickerDir = null;
+        pickerSub.setText(t("settings"));
+        List<Entry> entries = new ArrayList<>();
+        entries.add(new Entry(E_LANG, t("language"), null));
+        entries.add(new Entry(E_SKIN, t("skin", SKIN_NAMES[skin]), null));
+        entries.add(new Entry(E_SET_BACK, t("back"), null));
+        pickerHint.setText(t("settings_hint"));
+        pickerSelected = Math.max(0, Math.min(pickerSelected, entries.size() - 1));
+        pickerAdapter.clear();
+        pickerAdapter.addAll(entries);
+        pickerAdapter.notifyDataSetChanged();
+        pickerList.requestFocus();
+        pickerList.setSelection(pickerSelected);
+    }
+
+    private void closeSettings() {
+        settingsMode = false;
+        pickerSub.setText(t("subtitle"));
+        openPicker(null, pickerFromPlayback);
     }
 
     private void hideSystemUi() {
@@ -1298,6 +1454,7 @@ public class MainActivity extends Activity {
         upNext.setVisibility(View.GONE);
         introShown = false;
         outroShown = false;
+        countedThisClip = false;
         ui.removeCallbacks(hideFact);
         factCard.animate().cancel();
         factCard.setVisibility(View.GONE);
@@ -1319,6 +1476,10 @@ public class MainActivity extends Activity {
         if (player.getPlaybackState() != Player.STATE_READY) return;
         long t = player.getCurrentPosition();
         long len = player.getDuration();
+        if (!countedThisClip && t >= 20000) {
+            countedThisClip = true;
+            countPlay(current());
+        }
         if (!introShown && t >= 1500) {
             introShown = true;
             showLowerThird(7000);
@@ -1475,6 +1636,10 @@ public class MainActivity extends Activity {
             hideInfoNow();
         }
         hideStatus();
+        if (settingsMode) {
+            settingsMode = false;
+            pickerSub.setText(t("subtitle"));
+        }
         pickerDir = dir;
         List<Entry> entries = new ArrayList<>();
         int videoCount = 0;
@@ -1546,7 +1711,6 @@ public class MainActivity extends Activity {
         for (File root : storageRoots()) {
             entries.add(new Entry(E_VOLUME, "■ " + volumeLabel(root), root));
         }
-        entries.add(new Entry(E_LANG, t("language"), null));
         return entries;
     }
 
@@ -1585,7 +1749,7 @@ public class MainActivity extends Activity {
 
     /** Het scherm dat nu open is bijwerken (hoofdscherm of een map), met behoud van de selectie. */
     private void refreshPickerCurrent() {
-        if (!isPickerOpen()) return;
+        if (!isPickerOpen() || settingsMode) return;
         if (pickerDir == null) {
             refreshPickerRoot();
             return;
@@ -1600,9 +1764,9 @@ public class MainActivity extends Activity {
 
     /** Lijst opnieuw opbouwen zonder de selectie kwijt te raken. */
     private void refreshPickerRoot() {
-        if (!isPickerOpen() || pickerDir != null) return;
+        if (!isPickerOpen() || pickerDir != null || settingsMode) return;
         List<Entry> entries = rootEntries();
-        Entry sel = pickerSelected < pickerAdapter.getCount() ? pickerAdapter.getItem(pickerSelected) : null;
+        Entry sel = pickerSelected >= 0 && pickerSelected < pickerAdapter.getCount() ? pickerAdapter.getItem(pickerSelected) : null;
         int newSel = 0;
         if (sel != null) {
             for (int i = 0; i < entries.size(); i++) {
@@ -1723,6 +1887,12 @@ public class MainActivity extends Activity {
                 break;
             case E_LANG:
                 nextLanguage();
+                break;
+            case E_SKIN:
+                nextSkin();
+                break;
+            case E_SET_BACK:
+                closeSettings();
                 break;
 
             default:
@@ -1893,6 +2063,11 @@ public class MainActivity extends Activity {
             openPicker(null, false);
             preloadLastFolder();
             askAllFilesAccessOnce();
+            SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+            if (sp.getBoolean("reopen_settings", false)) {
+                sp.edit().putBoolean("reopen_settings", false).apply();
+                openSettings();
+            }
         } else {
             showStatus(t("access"));
         }
@@ -2254,10 +2429,87 @@ public class MainActivity extends Activity {
         return history.get(historyPos);
     }
 
+    // ---------- Slim shuffelen ----------
+    // 1. Minder gespeelde clips komen eerder aan de beurt (gewogen willekeurige volgorde).
+    // 2. Nooit twee keer achter elkaar dezelfde artiest.
+
+    private final Map<String, Integer> playCounts = new HashMap<>();
+    private File playCountFile;
+    private boolean countedThisClip = false;
+
+    private void loadPlayCounts() {
+        playCountFile = new File(getFilesDir(), "playcounts.txt");
+        if (!playCountFile.exists()) return;
+        BufferedReader r = null;
+        try {
+            r = new BufferedReader(new InputStreamReader(new FileInputStream(playCountFile), "UTF-8"));
+            String line;
+            while ((line = r.readLine()) != null) {
+                int tab = line.lastIndexOf('\t');
+                if (tab <= 0) continue;
+                try {
+                    playCounts.put(line.substring(0, tab), Integer.parseInt(line.substring(tab + 1)));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        } catch (IOException ignored) {
+        } finally {
+            if (r != null) try { r.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    private void savePlayCounts() {
+        final StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Integer> e : playCounts.entrySet()) {
+            sb.append(e.getKey()).append('\t').append(e.getValue()).append('\n');
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                OutputStream out = null;
+                try {
+                    out = new FileOutputStream(playCountFile);
+                    out.write(sb.toString().getBytes("UTF-8"));
+                } catch (IOException ignored) {
+                } finally {
+                    if (out != null) try { out.close(); } catch (IOException ignored) { }
+                }
+            }
+        }).start();
+    }
+
+    private int plays(Clip c) {
+        Integer n = playCounts.get(c.path);
+        return n == null ? 0 : n;
+    }
+
+    /** Telt een clip als "gespeeld" na 20 seconden kijken. */
+    private void countPlay(Clip c) {
+        playCounts.put(c.path, plays(c) + 1);
+        savePlayCounts();
+    }
+
+    private static String artistKey(Clip c) {
+        return norm(c.artist.split("\\s+(feat\\.?|ft\\.?|featuring|vs\\.?|&|and|x)\\s+")[0]);
+    }
+
     private void fillQueueIfEmpty() {
         if (!queue.isEmpty() || library.isEmpty()) return;
+        // Gewogen volgorde: hoe vaker gespeeld, hoe kleiner de kans om vooraan te komen
+        final Map<Clip, Double> keys = new HashMap<>();
+        for (Clip c : library) {
+            double weight = 1.0 / (1 + plays(c));
+            double u = random.nextDouble();
+            if (u <= 0) u = 1e-9;
+            keys.put(c, -Math.log(u) / weight); // kleiner = eerder
+        }
         queue.addAll(library);
-        Collections.shuffle(queue, random);
+        Collections.sort(queue, new Comparator<Clip>() {
+            @Override
+            public int compare(Clip a, Clip b) {
+                return Double.compare(keys.get(a), keys.get(b));
+            }
+        });
         // voorkom dat dezelfde clip twee keer achter elkaar komt
         Clip last = current();
         if (queue.size() > 1 && last != null && queue.get(0) == last) {
@@ -2265,9 +2517,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Zorgt dat de eerstvolgende clip niet van dezelfde artiest is als de huidige. */
+    private void avoidSameArtist() {
+        Clip cur = current();
+        if (cur == null || queue.size() < 2) return;
+        String a = artistKey(cur);
+        if (a.isEmpty() || !artistKey(queue.get(0)).equals(a)) return;
+        for (int i = 1; i < queue.size(); i++) {
+            if (!artistKey(queue.get(i)).equals(a)) {
+                Clip c = queue.remove(i);
+                queue.add(0, c);
+                return;
+            }
+        }
+    }
+
     private Clip peekNext() {
         if (historyPos < history.size() - 1) return history.get(historyPos + 1);
         fillQueueIfEmpty();
+        avoidSameArtist();
         return queue.isEmpty() ? null : queue.get(0);
     }
 
@@ -2279,6 +2547,7 @@ public class MainActivity extends Activity {
             historyPos++;
         } else {
             fillQueueIfEmpty();
+            avoidSameArtist();
             history.add(queue.remove(0));
             if (history.size() > MAX_HISTORY) history.remove(0);
             historyPos = history.size() - 1;
@@ -2343,6 +2612,10 @@ public class MainActivity extends Activity {
             cancelIndexing();
             return;
         }
+        if (isPickerOpen() && settingsMode) {
+            closeSettings();
+            return;
+        }
         if (isPickerOpen()) {
             if (pickerDir != null) {
                 pickerUp();
@@ -2377,6 +2650,10 @@ public class MainActivity extends Activity {
         }
         if (isPickerOpen()) {
             // De lijst regelt omhoog/omlaag/OK zelf; links = map omhoog
+            if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SETTINGS) {
+                if (settingsMode) closeSettings(); else openSettings();
+                return true;
+            }
             if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && pickerDir != null) {
                 pickerUp();
                 return true;
